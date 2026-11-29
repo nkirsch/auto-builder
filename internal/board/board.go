@@ -457,7 +457,7 @@ func (b *Board) index(w http.ResponseWriter, r *http.Request) {
 	}
 	// While the app is being set up, its progress reloads itself.
 	prov, refresh := b.provisioning(r.Context()), 0
-	if prov != nil && prov.Status != "failed" {
+	if prov != nil && prov.Status != "failed" && prov.Status != "pending" {
 		refresh = 15
 	}
 	b.renderRefresh(w, r, "index", "Board", map[string]any{"Sections": sections(items, show == "done"), "Show": show, "Tag": tag, "By": by,

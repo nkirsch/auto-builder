@@ -27,11 +27,12 @@
     <td>{{if ne .Status "deleted"}}<form method="post" action="/admin/tenants/{{.Slug}}/spend-limit">
       <input name="limit" type="number" min="0.01" step="0.01" value="{{printf "%.2f" .Limit}}" aria-label="{{.Slug}} spend limit ($)" required>
       <button class="secondary small">Set</button></form>{{end}}</td>
-    <td>{{if ne .Status "deleted"}}<details><summary>Manage</summary>
-      {{if not .Existing}}<form method="post" action="/admin/tenants/{{.Slug}}/provision"><button class="secondary small" title="Checks every resource and creates any that are missing; safe to run any time.">{{if eq .Status "ready"}}Re-provision{{else}}Provision{{end}}</button></form>{{end}}
+    <td>{{if eq .Status "pending"}}<form method="post" action="/admin/tenants/{{.Slug}}/approve"><button class="small" title="Provisions its repo, service and domain at {{.Slug}}.">Approve</button></form>{{end}}
+      {{if ne .Status "deleted"}}<details><summary>Manage</summary>
+      {{if and (not .Existing) (ne .Status "pending")}}<form method="post" action="/admin/tenants/{{.Slug}}/provision"><button class="secondary small" title="Checks every resource and creates any that are missing; safe to run any time.">{{if eq .Status "ready"}}Re-provision{{else}}Provision{{end}}</button></form>{{end}}
       <form method="post" action="/admin/tenants/{{.Slug}}/delete">
         <input name="confirm" placeholder="type {{.Slug}}" size="10" aria-label="Type {{.Slug}} to delete">
-        <button class="secondary small"{{if .Existing}} title="Removes it from the hub; the repo and app stay."{{end}}>Delete</button>
+        <button class="secondary small"{{if .Existing}} title="Removes it from the hub; the repo and app stay."{{else if eq .Status "pending"}} title="Nothing was provisioned; the slug stays taken and its creator may make another app."{{end}}>{{if eq .Status "pending"}}Reject{{else}}Delete{{end}}</button>
       </form></details>{{end}}</td>
   </tr>
   {{end}}

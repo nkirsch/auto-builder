@@ -273,6 +273,7 @@ func (h *hub) routes() http.Handler {
 	})
 	mux.HandleFunc("POST /admin/platform-admins", h.platformAdmin(h.addAdmin))
 	mux.HandleFunc("POST /admin/platform-admins/{login}/delete", h.platformAdmin(h.removeAdmin))
+	mux.HandleFunc("POST /admin/tenants/{slug}/approve", h.platformAdmin(h.approve))
 	mux.HandleFunc("POST /admin/tenants/{slug}/provision", h.platformAdmin(h.reprovision))
 	mux.HandleFunc("POST /admin/tenants/{slug}/delete", h.platformAdmin(h.deleteApp))
 	mux.HandleFunc("POST /admin/upstream", h.platformAdmin(h.setUpstream))
@@ -457,7 +458,7 @@ func (h *hub) provisioning(ctx context.Context, slug string) *board.Provisioning
 		slog.Warn("provisioning", "tenant", slug, "err", err)
 		return nil
 	}
-	if t.Existing || (t.Status != "provisioning" && t.Status != "securing" && t.Status != "failed") {
+	if t.Existing || (t.Status != "pending" && t.Status != "provisioning" && t.Status != "securing" && t.Status != "failed") {
 		return nil
 	}
 	p := &board.Provisioning{Status: t.Status, Error: t.Error}
@@ -582,6 +583,8 @@ func (h *hub) tenantFor(ctx context.Context, slug string) (*tenantRT, error) {
 			// No runs until the provisioner has made the repo, nor after delete.
 			if t, err := h.reg.Tenant(ctx, slug); err != nil {
 				return "", err
+			} else if t.Status == "pending" {
+				return "the app is waiting for approval", nil
 			} else if !t.Live() {
 				return "the app is " + t.Status + ", not ready", nil
 			}
@@ -616,6 +619,8 @@ func (h *hub) tenantFor(ctx context.Context, slug string) (*tenantRT, error) {
 				return ""
 			case t.Status == "securing":
 				return "the app at " + h.appURL(slug) + " isn't reachable yet (its domain and certificate are on the way)"
+			case t.Status == "pending":
+				return "the app is waiting for a platform admin to approve it"
 			default:
 				return "the app is " + t.Status
 			}
@@ -1074,7 +1079,13 @@ func (h *hub) createTenant(ctx context.Context, identity string, n newTenant) (s
 	if repo == "" && h.cfg.TenantOrg != "" && !existing {
 		repo = h.cfg.TenantOrg + "/" + slug
 	}
-	if err := h.reg.Create(ctx, tenant.Tenant{Slug: slug, Name: name, Repo: repo, CreatedBy: createdBy, Existing: existing}); err != nil {
+	// A creator's app waits for a platform admin to approve it before anything is provisioned.
+	pending := err != nil
+	status := ""
+	if pending {
+		status = "pending"
+	}
+	if err := h.reg.Create(ctx, tenant.Tenant{Slug: slug, Name: name, Repo: repo, CreatedBy: createdBy, Existing: existing, Status: status}); err != nil {
 		return "", err
 	}
 	made := createdBy + " made " + slug
@@ -1084,11 +1095,15 @@ func (h *hub) createTenant(ctx context.Context, identity string, n newTenant) (s
 	if repo != "" {
 		made += " (" + repo + ")"
 	}
-	if !existing {
+	title, link := "New app: "+cmp.Or(name, slug), strings.TrimRight(h.cfg.BaseURL, "/")+"/"+slug+"/"
+	switch {
+	case pending:
+		made += "; approve it to provision " + h.appURL(slug) + "."
+		title, link = "App to approve: "+cmp.Or(name, slug), strings.TrimRight(h.cfg.BaseURL, "/")+"/admin"
+	case !existing:
 		made += "; it goes live at " + h.appURL(slug) + " once provisioned."
 	}
-	h.pushOnce(ctx, fmt.Sprintf("app-new-%s-%d", slug, time.Now().Unix()), "New app: "+cmp.Or(name, slug), made,
-		strings.TrimRight(h.cfg.BaseURL, "/")+"/"+slug+"/")
+	h.pushOnce(ctx, fmt.Sprintf("app-new-%s-%d", slug, time.Now().Unix()), title, made, link)
 	if billTo.Login != "" {
 		if err := h.billPersonal(ctx, slug, createdBy, billTo.Email); err != nil {
 			slog.Error("personal billing account", "tenant", slug, "err", err)
@@ -1121,7 +1136,7 @@ func (h *hub) createTenant(ctx context.Context, identity string, n newTenant) (s
 	if owner.Login != "" {
 		done += "?flash=" + url.QueryEscape(createdBy+" is its admin: they sign in at "+h.cfg.BaseURL+"/ and find it under Apps")
 	}
-	if existing {
+	if existing || pending {
 		return done, nil
 	}
 	if err := h.provision(ctx, slug, "create"); err != nil {
@@ -1183,8 +1198,12 @@ func (h *hub) deleteApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.FormValue("confirm") != slug {
 		msg = "Type the slug to delete " + slug
-	} else if t.Existing {
+	} else if t.Existing || t.Status == "pending" {
+		// Nothing was provisioned; a rejected app's slug stays taken.
 		msg = "Removed " + slug + " from the hub"
+		if t.Status == "pending" {
+			msg = "Rejected " + slug
+		}
 		if err := h.reg.SetStatus(r.Context(), slug, "deleted", ""); err != nil {
 			msg = err.Error()
 		}
@@ -1192,6 +1211,27 @@ func (h *hub) deleteApp(w http.ResponseWriter, r *http.Request) {
 		msg = err.Error()
 	} else if err := h.provision(r.Context(), slug, "delete"); err != nil {
 		msg = "Delete didn't start: " + err.Error()
+	}
+	http.Redirect(w, r, "/admin?flash="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+// approve starts provisioning a creator's pending app.
+func (h *hub) approve(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	ok, err := h.reg.Approve(r.Context(), slug)
+	msg := "Approved " + slug + "; provisioning it"
+	switch {
+	case err != nil:
+		slog.Error("approve", "tenant", slug, "err", err)
+		msg = "Approving " + slug + " failed: " + err.Error()
+	case !ok:
+		msg = slug + " isn't waiting for approval"
+	default:
+		if err := h.provision(r.Context(), slug, "create"); err != nil {
+			// failed, so the board's Provision (retry) and /admin's Provision can start it again
+			h.reg.SetStatus(context.WithoutCancel(r.Context()), slug, "failed", "provisioning didn't start: "+err.Error())
+			msg = "Approved " + slug + ", but provisioning didn't start: " + err.Error()
+		}
 	}
 	http.Redirect(w, r, "/admin?flash="+url.QueryEscape(msg), http.StatusSeeOther)
 }
@@ -1206,6 +1246,10 @@ func (h *hub) reprovision(w http.ResponseWriter, r *http.Request) {
 	}
 	if t.Existing {
 		http.Redirect(w, r, "/admin?flash="+url.QueryEscape(slug+" is an existing repo; nothing to provision"), http.StatusSeeOther)
+		return
+	}
+	if t.Status == "pending" {
+		http.Redirect(w, r, "/admin?flash="+url.QueryEscape(slug+" is waiting for approval; approve it to provision it"), http.StatusSeeOther)
 		return
 	}
 	msg := "Provisioning " + slug

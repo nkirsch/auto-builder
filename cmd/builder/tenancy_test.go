@@ -628,27 +628,53 @@ func TestHubCreators(t *testing.T) {
 		t.Error("a creator may pick an existing repo")
 	}
 	// A creator can't name the repo or bring an existing one.
-	var sent []string
-	h.sendOnce = func(_ context.Context, _, title, message, _ string) { sent = append(sent, title+": "+message) }
+	prov := &fakeJob{}
+	h.provisioner = prov
+	var sent, links []string
+	h.sendOnce = func(_ context.Context, _, title, message, link string) {
+		sent, links = append(sent, title+": "+message), append(links, link)
+	}
 	w = do(h, srv, "jerry", "POST", "/new", url.Values{"slug": {"jerrys"}, "name": {"Jerry's"}, "repo": {"evil/x"}, "existing": {"on"}})
 	if w.Code != 303 || w.Header().Get("Location") != "/jerrys/" {
 		t.Fatalf("create: %d %s", w.Code, w.Header().Get("Location"))
 	}
-	if len(sent) != 1 || !strings.HasPrefix(sent[0], "New app: Jerry's: jerry made jerrys (extreme-dot-org/jerrys); it goes live at ") {
-		t.Fatalf("creator's push: %q", sent)
+	// It waits for approval: pushed to the platform admins, nothing provisioned.
+	if len(sent) != 1 || !strings.HasPrefix(sent[0], "App to approve: Jerry's: jerry made jerrys (extreme-dot-org/jerrys); approve it to provision ") ||
+		links[0] != "https://hub.example/admin" {
+		t.Fatalf("creator's push: %q %q", sent, links)
+	}
+	if len(prov.launches) != 0 {
+		t.Fatalf("pending app provisioned: %v", prov.launches)
 	}
 	tn, err := h.reg.Tenant(ctx, "jerrys")
-	if err != nil || tn.Repo != "extreme-dot-org/jerrys" || tn.Existing || tn.CreatedBy != "jerry" || tn.Name != "Jerry's" {
+	if err != nil || tn.Repo != "extreme-dot-org/jerrys" || tn.Existing || tn.CreatedBy != "jerry" || tn.Name != "Jerry's" || tn.Status != "pending" {
 		t.Fatalf("jerrys %+v %v", tn, err)
 	}
 	st, _ := h.reg.Store(ctx, "jerrys")
 	if m, err := st.Member(ctx, "jerry"); err != nil || m.Role != "admin" {
 		t.Fatalf("jerry on his board: %+v %v", m, err)
 	}
-	code(do(h, srv, "jerry", "GET", "/jerrys/", nil), 200)
+	if w := do(h, srv, "jerry", "GET", "/jerrys/", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for approval") {
+		t.Fatalf("pending board: %d %.300s", w.Code, w.Body.String())
+	}
 	code(do(h, srv, "jerry", "POST", "/new", url.Values{"slug": {"jerry2"}}), 403) // one app each
 	if len(sent) != 1 {
 		t.Errorf("refused app pushed: %q", sent)
+	}
+	// Only a platform admin approves, and Provision doesn't skip it.
+	code(do(h, srv, "jerry", "POST", "/admin/tenants/jerrys/approve", url.Values{}), 403)
+	if body := do(h, srv, "nkirsch", "GET", "/admin", nil).Body.String(); !strings.Contains(body, `action="/admin/tenants/jerrys/approve"`) || !strings.Contains(body, ">Reject</button>") {
+		t.Errorf("admin has no Approve/Reject for jerrys: %s", body)
+	}
+	do(h, srv, "nkirsch", "POST", "/admin/tenants/jerrys/provision", url.Values{})
+	if len(prov.launches) != 0 {
+		t.Fatalf("Provision skipped approval: %v", prov.launches)
+	}
+	code(do(h, srv, "nkirsch", "POST", "/admin/tenants/jerrys/approve", url.Values{}), 303)
+	do(h, srv, "nkirsch", "POST", "/admin/tenants/jerrys/approve", url.Values{})
+	if tn, _ := h.reg.Tenant(ctx, "jerrys"); tn.Status != "provisioning" || len(prov.launches) != 1 ||
+		prov.launches[0]["TENANT"] != "jerrys" || prov.launches[0]["ACTION"] != "create" {
+		t.Fatalf("approve: %s %v", tn.Status, prov.launches)
 	}
 
 	// Members of builder may create; maple admins her own site, so she has hers.
@@ -663,6 +689,12 @@ func TestHubCreators(t *testing.T) {
 	if m, err := st.MemberByEmail(ctx, "ann.lee@example.org"); err != nil || m.Role != "admin" || m.Login != "annlee" {
 		t.Fatalf("ann on her board: %+v %v", m, err)
 	}
+	// Rejecting provisions nothing and keeps the slug; she may pick another.
+	code(do(h, srv, "nkirsch", "POST", "/admin/tenants/anns/delete", url.Values{"confirm": {"anns"}}), 303)
+	if tn, _ := h.reg.Tenant(ctx, "anns"); tn.Status != "deleted" || len(prov.launches) != 1 {
+		t.Fatalf("reject: %s %v", tn.Status, prov.launches)
+	}
+	code(do(h, srv, "ann.lee@example.org", "GET", "/new", nil), 200)
 	code(do(h, srv, "nkirsch", "POST", "/admin/creators/jerry/delete", url.Values{}), 303)
 	if ok, _ := h.reg.Creator(ctx, "jerry"); ok {
 		t.Error("jerry still a creator")

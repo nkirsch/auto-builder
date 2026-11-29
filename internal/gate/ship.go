@@ -44,7 +44,47 @@ func (s *Shipper) Check(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("item %d: %w", it.ID, err))
 		}
 	}
+	// Items an admin's follow-up reopened while merged: report that merge shipping.
+	earlier, err := s.Store.EarlierMerges(ctx)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, it := range earlier {
+		if err := s.shipEarlier(ctx, it); err != nil {
+			errs = append(errs, fmt.Errorf("item %d: %w", it.ID, err))
+		}
+	}
 	return errors.Join(errs...)
+}
+
+// shipEarlier posts "Shipped in …" for the merge an open or building item
+// carried when a follow-up reopened it, once that merge is live.
+func (s *Shipper) shipEarlier(ctx context.Context, it db.Item) error {
+	live, ok, err := s.live(ctx, it.MergeSHA)
+	if err != nil || !ok {
+		return err
+	}
+	if cleared, err := s.Store.ShippedEarlier(ctx, it.ID, it.MergeSHA); err != nil || !cleared {
+		return err
+	}
+	slog.Info("earlier merge shipped", "item", it.ID, "sha", it.MergeSHA)
+	return s.Reply(ctx, it, s.shippedNote(ctx, live, it.MergeSHA))
+}
+
+// live reports whether the deployed commit contains sha, and that commit.
+func (s *Shipper) live(ctx context.Context, sha string) (string, bool, error) {
+	live := s.GitSHA
+	if s.Deployed != nil {
+		var err error
+		if live, err = s.Deployed(ctx); err != nil {
+			return "", false, fmt.Errorf("deployed sha: %w", err)
+		}
+	}
+	if sha == "" || live == "" || live == "dev" {
+		return live, false, nil
+	}
+	ok, err := s.GitHub.Contains(ctx, s.Repo, live, sha)
+	return live, ok, err
 }
 
 func (s *Shipper) checkItem(ctx context.Context, it db.Item) error {
@@ -95,17 +135,7 @@ func (s *Shipper) checkItem(ctx context.Context, it db.Item) error {
 }
 
 func (s *Shipper) ship(ctx context.Context, it db.Item) error {
-	live := s.GitSHA
-	if s.Deployed != nil {
-		var err error
-		if live, err = s.Deployed(ctx); err != nil {
-			return fmt.Errorf("deployed sha: %w", err)
-		}
-	}
-	if it.MergeSHA == "" || live == "" || live == "dev" {
-		return nil
-	}
-	ok, err := s.GitHub.Contains(ctx, s.Repo, live, it.MergeSHA)
+	live, ok, err := s.live(ctx, it.MergeSHA)
 	if err != nil || !ok {
 		return err
 	}
@@ -114,7 +144,7 @@ func (s *Shipper) ship(ctx context.Context, it db.Item) error {
 	}
 	slog.Info("item shipped", "item", it.ID, "sha", it.MergeSHA)
 	note := s.shippedNote(ctx, live, it.MergeSHA)
-	// An admin replied while it was merged: their follow-up reopens it now.
+	// An admin replied while it was building: their follow-up reopens it now.
 	if reopened, err := s.Store.ReopenShipped(ctx, it.ID); err != nil {
 		return err
 	} else if reopened {

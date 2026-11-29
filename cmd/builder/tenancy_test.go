@@ -244,7 +244,8 @@ func TestHubRuns(t *testing.T) {
 	tok := job.launches[0]["RUN_TOKEN"]
 
 	claim := runnerDo(srv, tok, "POST", "/api/runner/runs/1/claim", "")
-	if claim.Code != 200 || !strings.Contains(claim.Body.String(), `"repo":"extreme-dot-org/alpha"`) {
+	if claim.Code != 200 || !strings.Contains(claim.Body.String(), `"repo":"extreme-dot-org/alpha"`) ||
+		!strings.Contains(claim.Body.String(), `"model":"claude-sonnet-5-5"`) {
 		t.Fatalf("claim: %d %s", claim.Code, claim.Body.String())
 	}
 	for _, c := range []struct {

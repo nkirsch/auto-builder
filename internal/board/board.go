@@ -200,6 +200,7 @@ func (b *Board) Routes(mux *http.ServeMux) error {
 	mux.Handle("POST /admin/auto-approve", admin(b.setAutoApprove))
 	mux.Handle("POST /admin/upstream", admin(b.setUpstreamSync))
 	mux.Handle("POST /admin/workflows", admin(b.setAgentWorkflows))
+	mux.Handle("POST /admin/model", admin(b.setAgentModel))
 	mux.Handle("POST /theme", member(b.setTheme))
 	return nil
 }
@@ -1137,6 +1138,11 @@ func (b *Board) admin(w http.ResponseWriter, r *http.Request) {
 		b.fail(w, err)
 		return
 	}
+	model, err := b.Store.AgentModel(r.Context())
+	if err != nil {
+		b.fail(w, err)
+		return
+	}
 	stuck, err := b.stuckSignIns(r.Context(), members)
 	if err != nil {
 		b.fail(w, err)
@@ -1152,7 +1158,7 @@ func (b *Board) admin(w http.ResponseWriter, r *http.Request) {
 	}
 	b.render(w, r, "admin", "Admin", map[string]any{"Hub": hub, "Members": members, "Stuck": stuck, "Hold": b.inviteHold(r.Context()), "Costs": costs, "Traffic": b.Traffic, "Visitors": b.Visitors,
 		"Limit": limit, "MemberCosts": byMember, "Stats": []db.RunStats{recent, all}, "Upstream": upstream, "Mail": mail, "HubLimits": b.HubLimits,
-		"Workflows": workflows, "GitHub": b.gitHubSignIn()})
+		"Workflows": workflows, "Model": model, "Models": db.AgentModels, "GitHub": b.gitHubSignIn()})
 }
 
 // gitHubSignIn reports whether members may sign in with GitHub at all.
@@ -1187,6 +1193,21 @@ func (b *Board) setUpstreamSync(w http.ResponseWriter, r *http.Request) {
 		msg = "Keeping up with " + b.Upstream + ": new commits merge within a tick or two once CI passes"
 	}
 	redirect(w, r, "/admin", msg)
+}
+
+func (b *Board) setAgentModel(w http.ResponseWriter, r *http.Request) {
+	model := r.FormValue("model")
+	if err := b.Store.SetAgentModel(r.Context(), model); err != nil {
+		redirect(w, r, "/admin", "Pick one of the listed models")
+		return
+	}
+	name := model
+	for _, m := range db.AgentModels {
+		if m.ID == model {
+			name = m.Name
+		}
+	}
+	redirect(w, r, "/admin", "The agent uses "+name+" from the next run")
 }
 
 func (b *Board) setAgentWorkflows(w http.ResponseWriter, r *http.Request) {

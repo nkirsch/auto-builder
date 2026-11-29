@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1117,6 +1118,7 @@ type GateState struct {
 	Active       bool
 	LastSuccess  *time.Time // started_at of the newest done run
 	LastFailure  *time.Time // finished_at of the newest failed run
+	Work         bool       // an open or building item exists: something for a run to do
 	NewActivity  bool       // an open/building item has human activity after LastSuccess
 	ApprovedOpen bool       // an approved open item exists, not blocked unless a human acted since
 	Spend30      float64    // reported agent cost over the last 30 days
@@ -1131,6 +1133,7 @@ func (s *Store) GateState(ctx context.Context) (GateState, error) {
 			EXISTS (SELECT 1 FROM runs WHERE status IN ('requested', 'running')),
 			(SELECT t FROM last_ok),
 			(SELECT max(finished_at) FROM runs WHERE status = 'failed'),
+			EXISTS (SELECT 1 FROM items WHERE status IN ('open', 'building')),
 			EXISTS (SELECT 1 FROM items WHERE status IN ('open', 'building')
 				AND human_activity_at > 'epoch' -- bot-filed items carry epoch
 				AND human_activity_at > coalesce((SELECT t FROM last_ok), '-infinity')),
@@ -1138,7 +1141,7 @@ func (s *Store) GateState(ctx context.Context) (GateState, error) {
 				AND (blocked = '' OR human_activity_at > blocked_at)),
 			(SELECT coalesce(sum(cost_usd), 0)::float8 FROM runs WHERE created_at > now() - interval '30 days'),
 			(SELECT spend_limit_usd::float8 FROM settings)`).
-		Scan(&g.Active, &g.LastSuccess, &g.LastFailure, &g.NewActivity, &g.ApprovedOpen, &g.Spend30, &g.SpendLimit)
+		Scan(&g.Active, &g.LastSuccess, &g.LastFailure, &g.Work, &g.NewActivity, &g.ApprovedOpen, &g.Spend30, &g.SpendLimit)
 	return g, err
 }
 
@@ -1243,6 +1246,31 @@ func (s *Store) UpstreamSync(ctx context.Context) (on bool, pr int, err error) {
 func (s *Store) AgentWorkflows(ctx context.Context) (on bool, err error) {
 	err = s.Pool.QueryRow(ctx, `SELECT agent_workflows FROM settings`).Scan(&on)
 	return on, err
+}
+
+// ModelOption is a model an admin can pick for the agent.
+type ModelOption struct{ ID, Name, Note string }
+
+// AgentModels are the models an admin can pick for the agent, cheapest first.
+var AgentModels = []ModelOption{
+	{"claude-haiku-5-5", "Haiku 5.5", "cheapest; small text and content edits"},
+	{"claude-sonnet-5-5", "Sonnet 5.5", "everyday building; half Opus's price"},
+	{"claude-opus-5-5", "Opus 5.5", "hardest code; twice Sonnet's price"},
+}
+
+// AgentModel is the model a run's agent uses.
+func (s *Store) AgentModel(ctx context.Context) (model string, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT agent_model FROM settings`).Scan(&model)
+	return model, err
+}
+
+// SetAgentModel picks the agent's model; it must be one of AgentModels.
+func (s *Store) SetAgentModel(ctx context.Context, model string) error {
+	if !slices.ContainsFunc(AgentModels, func(m ModelOption) bool { return m.ID == model }) {
+		return fmt.Errorf("unknown model %q", model)
+	}
+	_, err := s.Pool.Exec(ctx, `UPDATE settings SET agent_model = $1`, model)
+	return err
 }
 
 // SetAgentWorkflows lets the agent change workflows, or not.

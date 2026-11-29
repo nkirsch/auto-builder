@@ -51,6 +51,9 @@ func Decide(s db.GateState, now time.Time, trigger string, idle time.Duration) (
 		return false, "spend limit reached"
 	}
 	if trigger == "now" {
+		if !s.Work {
+			return false, "nothing to do"
+		}
 		return true, "now"
 	}
 	if s.LastFailure != nil && now.Sub(*s.LastFailure) < failBackoff {
@@ -139,10 +142,13 @@ func (g *Gate) Cancel(ctx context.Context, id int, by string) error {
 
 // holdErr says why Run now was held.
 func holdErr(s db.GateState) error {
-	if s.Active {
+	switch {
+	case s.Active:
 		return db.ErrRunActive
+	case s.Spend30 >= s.SpendLimit:
+		return db.ErrSpendLimit
 	}
-	return db.ErrSpendLimit
+	return fmt.Errorf("%w: nothing to do (no open or building items)", db.ErrHeld)
 }
 
 // Activity schedules a background check; bursts of activity coalesce into one.

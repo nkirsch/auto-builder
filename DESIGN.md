@@ -148,7 +148,9 @@ non-bot change (create, reply, approve) and drives the gate.
 Triggers, checked on board activity, on Run now, and on a Cloud Scheduler
 tick (`POST /api/gate/tick` every 10 min, bearer `TICK_TOKEN`):
 
-1. Run now (admin) → launch if nothing is active.
+1. Run now (admin) → launch if nothing is active and an item is `open` or
+   `building`; with neither, it's held ("nothing to do") rather than paying
+   for an empty run.
 2. Any open item with `human_activity_at` > last successful run's `started_at`.
 3. Last successful run older than `IDLE_HOURS` (6) and an open approved item
    exists that isn't blocked (a blocked item counts again once a human acts
@@ -304,6 +306,9 @@ syncs issues (the App needs Issues read & write):
 1. `POST /api/runner/runs/{RUN_ID}/claim` (bearer `RUN_TOKEN`) → `running`; the
    server records its own `GIT_SHA` and version name on the run, shown on
    `/runs` as the run's release (the runner job deploys with the server).
+   The response carries `settings.agent_model` (default `claude-sonnet-5-5`;
+   the Model picker on `/admin` offers Haiku 5.5, Sonnet 5.5 and Opus 5.5),
+   which the runner passes to `claude --model`.
 2. `POST /api/runner/runs/{id}/token` → a fresh 1 h GitHub App installation
    token plus the bot's commit name/email. The server holds `GH_APP_*` and
    mints it (JWT RS256), once per `running` run (`runs.token_at`), so the

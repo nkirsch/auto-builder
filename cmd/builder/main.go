@@ -448,6 +448,9 @@ func (s *server) claim(w http.ResponseWriter, r *http.Request) {
 	if on, err := s.store.AgentWorkflows(r.Context()); err == nil {
 		resp["workflows"] = on
 	}
+	if model, err := s.store.AgentModel(r.Context()); err == nil {
+		resp["model"] = model
+	}
 	// An upstream run merges upstream instead of running the agent.
 	if run, err := s.store.Run(r.Context(), id); err == nil && run.Trigger == "upstream" && s.cfg.Upstream != "" {
 		resp["upstream"] = s.cfg.Upstream

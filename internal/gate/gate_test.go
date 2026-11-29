@@ -29,7 +29,8 @@ func TestDecide(t *testing.T) {
 	}{
 		{"active blocks now", db.GateState{Active: true}, "now", false},
 		{"active blocks activity", db.GateState{Active: true, NewActivity: true}, "activity", false},
-		{"now overrides failure backoff", db.GateState{LastFailure: ago(time.Minute)}, "now", true},
+		{"now overrides failure backoff", db.GateState{Work: true, LastFailure: ago(time.Minute)}, "now", true},
+		{"now with nothing to do", db.GateState{}, "now", false},
 		{"activity launches", db.GateState{NewActivity: true, LastSuccess: ago(time.Hour)}, "activity", true},
 		{"recent failure holds activity", db.GateState{NewActivity: true, LastFailure: ago(10 * time.Minute)}, "activity", false},
 		{"old failure lets activity through", db.GateState{NewActivity: true, LastFailure: ago(31 * time.Minute)}, "tick", true},
@@ -66,6 +67,11 @@ func TestCancel(t *testing.T) {
 	st := testStore(t)
 	l := &fakeLauncher{}
 	g := &Gate{Store: st, Launcher: l}
+	// With no open or building item, Run now holds instead of paying for an empty run.
+	if _, err := g.RunNow(ctx, "nkirsch"); !errors.Is(err, db.ErrHeld) {
+		t.Fatalf("run now with nothing to do: %v", err)
+	}
+	st.CreateItem(ctx, "Dark mode", "x", "alice")
 	id, err := g.RunNow(ctx, "nkirsch")
 	if err != nil {
 		t.Fatal(err)

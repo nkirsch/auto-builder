@@ -134,13 +134,21 @@ func build(ctx context.Context, cfg config, api *api, claim claimResp, log io.Wr
 	} else if fed != nil {
 		agentEnv = append(withoutAPIKey(agentEnv), fed...)
 	}
-	err = runCmd(actx, repoDir, agentEnv, log, "claude", "-p", "/build-board",
-		"--dangerously-skip-permissions", "--mcp-config", mcpConfig,
-		"--output-format", "stream-json", "--verbose")
+	err = runCmd(actx, repoDir, agentEnv, log, append([]string{"claude"}, agentArgs(mcpConfig, claim.Model)...)...)
 	if actx.Err() == context.DeadlineExceeded {
 		return fmt.Errorf("agent timed out after %s", agentTimeout)
 	}
 	return err
+}
+
+// agentArgs runs /build-board unattended, on model when the board picked one.
+func agentArgs(mcpConfig, model string) []string {
+	args := []string{"-p", "/build-board", "--dangerously-skip-permissions", "--mcp-config", mcpConfig,
+		"--output-format", "stream-json", "--verbose"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	return args
 }
 
 // mergeUpstream merges claim.Upstream into an upstream-<sha> branch of the
@@ -352,6 +360,7 @@ type claimResp struct {
 	BotLogin  string `json:"bot_login"`
 	Upstream  string `json:"upstream"`  // set for an upstream run: merge it, no agent
 	Workflows bool   `json:"workflows"` // the agent's token may change workflows
+	Model     string `json:"model"`     // claude --model; empty keeps Claude Code's default
 }
 
 func (a *api) claim(ctx context.Context, id string) (claimResp, error) {

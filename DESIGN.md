@@ -103,10 +103,13 @@ non-bot change (create, reply, approve) and drives the gate.
 - An ask's author links to the board filtered to their asks (`/?by=login`,
   combinable with `tag` and `show`) from the board, Runs (beside each item a
   run acted on) and Releases.
-- An admin reply on a `closed` or `shipped` item reopens it (approval kept),
-  so the agent picks it up again; member replies only notify. On a `merged`
-  item it sets `reopen_on_ship`, and the ship-checker reopens it right after
-  marking it shipped, so the merge is still tracked. Comments imported by
+- An admin reply on a `closed`, `shipped` or `merged` item reopens it
+  (approval kept), so the agent picks it up again; member replies only
+  notify. A `merged` item keeps its `merge_sha`, so the ship-checker still
+  posts "Shipped in …" when that merge goes live, then clears it (the
+  follow-up doesn't wait for a release). On a `building` item it sets
+  `reopen_on_ship`, and the ship-checker reopens it right after marking it
+  shipped, since the run on it doesn't see the reply. Comments imported by
   issue sync don't reopen items.
 - New items, replies and approvals push to the admin through signal.nick.org
   when `SIGNAL_URL` is set (bearer `SIGNAL_TOKEN`, else the Cloud Run
@@ -181,6 +184,9 @@ The tick also walks items in `building`/`merged`:
   merge SHA (the SHA alone if the version lookup fails).
 - PR closed unmerged → back to `open`, blocked "PR #N was closed without
   merging.", bot reply.
+- `open`/`building` + `merge_sha` (a follow-up reopened it while merged) +
+  that merge live → clear `merge_sha`, bot reply "Shipped in …"; the item's
+  status is untouched.
 
 Besides the tick, the server runs this check in the background on startup
 and when a run finishes, so a merge or deploy shows without waiting a tick.

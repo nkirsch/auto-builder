@@ -708,18 +708,33 @@ func (s *Store) ReopenItem(ctx context.Context, id int) error {
 }
 
 // FollowUp applies an admin's reply to item id: a closed or shipped item
-// reopens now; a building or merged one reopens once it ships
-// (ReopenShipped), since its run doesn't see the reply and the ship-checker
-// still needs the merge.
+// reopens now; so does a merged one, keeping merge_sha so the ship-checker
+// still reports that merge shipping (ShippedEarlier). A building one reopens
+// once it ships (ReopenShipped), since its run doesn't see the reply.
 func (s *Store) FollowUp(ctx context.Context, id int) (reopened, reopensOnShip bool, err error) {
 	tag, err := s.Pool.Exec(ctx, `UPDATE items SET status = 'open', close_note = '', closed_at = NULL, pr_number = NULL,
-		merge_sha = '', reopen_on_ship = false, updated_at = now(), human_activity_at = now()
-		WHERE id = $1 AND status IN ('closed', 'shipped')`, id)
+		merge_sha = CASE WHEN status = 'merged' THEN merge_sha ELSE '' END,
+		reopen_on_ship = false, updated_at = now(), human_activity_at = now()
+		WHERE id = $1 AND status IN ('closed', 'shipped', 'merged')`, id)
 	if err != nil || tag.RowsAffected() > 0 {
 		return err == nil, false, err
 	}
-	tag, err = s.Pool.Exec(ctx, `UPDATE items SET reopen_on_ship = true WHERE id = $1 AND status IN ('building', 'merged')`, id)
+	tag, err = s.Pool.Exec(ctx, `UPDATE items SET reopen_on_ship = true WHERE id = $1 AND status = 'building'`, id)
 	return false, err == nil && tag.RowsAffected() > 0, err
+}
+
+// EarlierMerges are open or building items still carrying the merge of a PR
+// before a follow-up reopened them (FollowUp on a merged item).
+func (s *Store) EarlierMerges(ctx context.Context) ([]Item, error) {
+	return s.itemList(ctx, `i.status IN ('open', 'building') AND i.merge_sha <> ''`)
+}
+
+// ShippedEarlier clears an earlier merge once it's live, reporting whether
+// the item still carried it.
+func (s *Store) ShippedEarlier(ctx context.Context, id int, sha string) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `UPDATE items SET merge_sha = '', updated_at = now()
+		WHERE id = $1 AND merge_sha = $2 AND status IN ('open', 'building')`, id, sha)
+	return err == nil && tag.RowsAffected() > 0, err
 }
 
 // ReopenShipped reopens a shipped item marked ReopenOnShip, reporting

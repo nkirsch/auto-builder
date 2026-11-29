@@ -8,7 +8,7 @@ import (
 // Provisioning is a hub app's setup progress, shown atop its board until
 // the app is ready.
 type Provisioning struct {
-	Status string // provisioning, securing or failed
+	Status string // pending (waiting for approval), provisioning, securing or failed
 	Error  string
 	Steps  []ProvisionStep
 }

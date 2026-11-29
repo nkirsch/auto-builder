@@ -1,6 +1,10 @@
 {{define "content"}}
 {{with .Data.Provisioning}}
 <section class="provisioning">
+  {{if eq .Status "pending"}}
+  <h2>Waiting for approval</h2>
+  <p class="hint">A platform admin reviews each new app before it's set up. Once it's approved, its repo and domain are made and the board's first run builds the site. You can file asks in the meantime.</p>
+  {{else}}
   <h2>{{if eq .Status "failed"}}Setting up this app failed{{else if eq .Status "securing"}}Waiting for the app's domain and certificate{{else}}Setting up this app{{end}}</h2>
   <progress max="100" value="{{.Percent}}">{{.Percent}}%</progress>
   <ol>
@@ -9,6 +13,7 @@
   </ol>
   {{if eq .Status "failed"}}{{if not .Steps}}{{with .Error}}<p class="bad">{{.}}</p>{{end}}{{end}}{{if $.Me.IsAdmin}}<form method="post" action="{{base}}/admin/provision"><button>Provision (retry)</button></form>{{end}}
   {{else}}<p class="hint">The board works already; this page reloads until the app at its domain does too.</p>{{end}}
+  {{end}}
 </section>
 {{end}}
 <div class="row">

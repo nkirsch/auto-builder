@@ -179,8 +179,8 @@ func (r *Registry) Store(ctx context.Context, slug string) (*db.Store, error) {
 	return slot.store, nil
 }
 
-// Create registers a tenant as provisioning, or an existing one as ready,
-// and migrates its schema.
+// Create registers a tenant as provisioning (pending when t.Status says so),
+// or an existing one as ready, and migrates its schema.
 func (r *Registry) Create(ctx context.Context, t Tenant) error {
 	if err := ValidSlug(t.Slug); err != nil {
 		return err
@@ -193,8 +193,8 @@ func (r *Registry) Create(ctx context.Context, t Tenant) error {
 	}
 	if _, err := r.Control.Exec(ctx,
 		`INSERT INTO tenants (slug, name, repo, created_by, existing, status, provisioned_at)
-		VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 THEN 'ready' ELSE 'provisioning' END, CASE WHEN $5 THEN now() END)`,
-		t.Slug, strings.TrimSpace(t.Name), t.Repo, t.CreatedBy, t.Existing); err != nil {
+		VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 THEN 'ready' WHEN $6 THEN 'pending' ELSE 'provisioning' END, CASE WHEN $5 THEN now() END)`,
+		t.Slug, strings.TrimSpace(t.Name), t.Repo, t.CreatedBy, t.Existing, t.Status == "pending"); err != nil {
 		return err
 	}
 	_, err := r.Store(ctx, t.Slug)
@@ -244,6 +244,13 @@ func (r *Registry) SetStatus(ctx context.Context, slug, status, errText string) 
 		return db.ErrNotFound
 	}
 	return err
+}
+
+// Approve moves a pending tenant to provisioning; false when it wasn't pending,
+// so two approvals don't start two jobs.
+func (r *Registry) Approve(ctx context.Context, slug string) (bool, error) {
+	tag, err := r.Control.Exec(ctx, `UPDATE tenants SET status = 'provisioning', error = '' WHERE slug = $1 AND status = 'pending'`, slug)
+	return err == nil && tag.RowsAffected() == 1, err
 }
 
 // StartSteps resets slug's progress to ProvisionSteps, all pending but the

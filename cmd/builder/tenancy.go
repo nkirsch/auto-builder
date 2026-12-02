@@ -494,9 +494,10 @@ func (h *hub) mailLive(ctx context.Context, t tenant.Tenant) {
 	}
 	name, base := cmp.Or(t.Name, t.Slug), strings.TrimRight(h.cfg.BaseURL, "/")
 	subject := "Your app " + name + " is live"
-	body := "Your app is set up and live at " + h.appURL(t.Slug) + ".\n\n" +
-		"Its board is " + base + "/" + t.Slug + "/: what you ask for there gets built and deployed now, " +
-		"and Run now works.\n"
+	// Each link on its own line, so no mail app takes punctuation into it.
+	body := "Your app is set up and live:\n\n" + h.appURL(t.Slug) + "\n\n" +
+		"What you ask for on its board gets built and deployed now, and Run now works:\n\n" +
+		base + "/" + t.Slug + "/\n"
 	for _, a := range admins {
 		for _, id := range []string{a.Email, a.Login} {
 			if id == "" {

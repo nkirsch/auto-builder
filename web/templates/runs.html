@@ -2,7 +2,8 @@
 <div class="row">
   <h1>Runs</h1>
   <span class="spacer"></span>
-  {{if .Me.IsAdmin}}<form method="post" action="{{base}}/admin/run"><button>Run now</button></form>{{end}}
+  {{if .Setup}}<span class="muted">{{.Setup}}</span>
+  {{else if .Me.IsAdmin}}<form method="post" action="{{base}}/admin/run"><button>Run now</button></form>{{end}}
 </div>
 {{with .Data.Release}}
 <h2>Release</h2>

@@ -32,6 +32,23 @@ func (p *Provisioning) Percent() int {
 	return done * 100 / len(p.Steps)
 }
 
+// runsHeld says why runs can't start while the app is set up: "" on a
+// single board, once the app is live (securing included), or with no setup.
+func (p *Provisioning) runsHeld() string {
+	if p == nil {
+		return ""
+	}
+	switch p.Status {
+	case "pending":
+		return "Runs start once a platform admin approves this app"
+	case "provisioning":
+		return "Runs start once this app is set up"
+	case "failed":
+		return "Runs start once this app's setup succeeds"
+	}
+	return ""
+}
+
 // provisioning is the app's setup progress, or nil once it's ready (or on a
 // single board).
 func (b *Board) provisioning(ctx context.Context) *Provisioning {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/nkirsch/auto-builder/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -127,7 +128,10 @@ func TestHubTenants(t *testing.T) {
 	check(do(h, srv, "bob", "GET", "/beta/", nil), 403, "", "not a member")
 	// The app's traffic is for board admins; the test hub has no log project.
 	check(do(h, srv, "bob", "GET", "/alpha/logs", nil), 403, "", "")
+	check(do(h, srv, "nick@example.org", "GET", "/alpha/logs", nil), 303, "/alpha/?m=Logs+start+once+this+app+is+live", "")
+	h.reg.SetStatus(ctx, "alpha", "ready", "")
 	check(do(h, srv, "nick@example.org", "GET", "/alpha/logs", nil), 502, "", "no request log view")
+	h.reg.SetStatus(ctx, "alpha", "provisioning", "")
 	if strings.Contains(do(h, srv, "nick@example.org", "GET", "/alpha/admin", nil).Body.String(), "Site traffic") {
 		t.Error("admin links traffic without LOG_PROJECT")
 	}
@@ -373,9 +377,13 @@ func TestHubSecuring(t *testing.T) {
 	}))
 	defer app.Close()
 	h.appBase = func(slug string) string { return app.URL + "/" + slug }
-	var sent []string
+	var sent, mailed []string
 	h.sendOnce = func(_ context.Context, id, title, message, link string) {
 		sent = append(sent, strings.Join([]string{id, title, message, link}, " | "))
+	}
+	h.mailAs = func(_ context.Context, from, to, _, _ string) (string, error) {
+		mailed = append(mailed, from+" -> "+to)
+		return from, nil
 	}
 	srv := h.routes()
 	if w := do(h, srv, "nkirsch", "POST", "/new", url.Values{"slug": {"alpha"}, "name": {"Alpha"}}); w.Code != 303 {
@@ -392,6 +400,14 @@ func TestHubSecuring(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("provisioning board missing %q", want)
 		}
+	}
+	// Run now waits for setup, and Logs sends the admin back to the board.
+	if !strings.Contains(body, "Runs start once this app is set up") || strings.Contains(body, `action="/alpha/admin/run"`) {
+		t.Error("provisioning board offers Run now")
+	}
+	if w := do(h, srv, "nick@example.org", "GET", "/alpha/logs", nil); w.Code != 303 ||
+		w.Header().Get("Location") != "/alpha/?m=Logs+start+once+this+app+is+live" {
+		t.Errorf("logs while provisioning: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	// A failed step shows its error, and the board's admins can retry.
 	h.reg.SetStep(ctx, "alpha", "Domain mapping", "failed", "domain not verified")
@@ -445,6 +461,9 @@ func TestHubSecuring(t *testing.T) {
 	}
 	if len(sent) != 2 || !strings.HasPrefix(sent[1], "app-ready-alpha-") || !strings.Contains(sent[1], " | App live: Alpha | "+app.URL+"/alpha answers on its domain. | "+app.URL+"/alpha") {
 		t.Fatalf("ready push: %q", sent)
+	}
+	if len(mailed) != 0 {
+		t.Errorf("platform admin's own app mailed: %q", mailed)
 	}
 	if body := do(h, srv, "nick@example.org", "GET", "/alpha/", nil).Body.String(); strings.Contains(body, `class="provisioning"`) || strings.Contains(body, "http-equiv") {
 		t.Error("ready board still shows provisioning")
@@ -657,6 +676,14 @@ func TestHubCreators(t *testing.T) {
 	if w := do(h, srv, "jerry", "GET", "/jerrys/", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for approval") {
 		t.Fatalf("pending board: %d %.300s", w.Code, w.Body.String())
 	}
+	if body := do(h, srv, "jerry", "GET", "/jerrys/runs", nil).Body.String(); !strings.Contains(body, "Runs start once a platform admin approves this app") ||
+		strings.Contains(body, `action="/jerrys/admin/run"`) {
+		t.Error("pending board offers Run now")
+	}
+	if w := do(h, srv, "jerry", "GET", "/jerrys/logs", nil); w.Code != 303 ||
+		w.Header().Get("Location") != "/jerrys/?m=Logs+start+once+this+app+is+approved+and+live" {
+		t.Errorf("logs while pending: %d %q", w.Code, w.Header().Get("Location"))
+	}
 	code(do(h, srv, "jerry", "POST", "/new", url.Values{"slug": {"jerry2"}}), 403) // one app each
 	if len(sent) != 1 {
 		t.Errorf("refused app pushed: %q", sent)
@@ -675,6 +702,27 @@ func TestHubCreators(t *testing.T) {
 	if tn, _ := h.reg.Tenant(ctx, "jerrys"); tn.Status != "provisioning" || len(prov.launches) != 1 ||
 		prov.launches[0]["TENANT"] != "jerrys" || prov.launches[0]["ACTION"] != "create" {
 		t.Fatalf("approve: %s %v", tn.Status, prov.launches)
+	}
+
+	// Once it's live, the creator hears by mail from the first platform admin with Gmail.
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer app.Close()
+	h.appBase = func(slug string) string { return app.URL + "/" + slug }
+	var mailed []string
+	h.mailAs = func(_ context.Context, from, to, subject, body string) (string, error) {
+		if from == "nick@example.org" {
+			return "", auth.ErrNoMailbox
+		}
+		mailed = append(mailed, from+" -> "+to+": "+subject+": "+body)
+		return from, nil
+	}
+	st.SetMemberEmail(ctx, "jerry", "jerry@example.org")
+	h.reg.SetStatus(ctx, "jerrys", "securing", "")
+	tn, _ = h.reg.Tenant(ctx, "jerrys")
+	h.secure(ctx, tn)
+	if len(mailed) != 1 || !strings.HasPrefix(mailed[0], "nkirsch -> jerry@example.org: Your app Jerry's is live: Your app is set up and live at "+app.URL+"/jerrys.") ||
+		!strings.Contains(mailed[0], "https://hub.example/jerrys/") {
+		t.Fatalf("live mail: %q", mailed)
 	}
 
 	// Members of builder may create; maple admins her own site, so she has hers.

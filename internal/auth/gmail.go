@@ -107,11 +107,17 @@ func (a *Auth) Mailbox(r *http.Request) string {
 // Mail sends a plain-text message from the signed-in identity's Gmail,
 // returning the address it went from.
 func (a *Auth) Mail(r *http.Request, to, subject, body string) (string, error) {
+	return a.MailAs(r.Context(), a.login(r), to, subject, body)
+}
+
+// MailAs sends a plain-text message from identity's connected Gmail and
+// returns its address; ErrNoMailbox if identity hasn't connected one.
+func (a *Auth) MailAs(ctx context.Context, identity, to, subject, body string) (string, error) {
 	m := a.mailboxes()
 	if m == nil {
 		return "", ErrNoMailbox
 	}
-	from, sealed, err := m.Mailbox(r.Context(), a.login(r))
+	from, sealed, err := m.Mailbox(ctx, identity)
 	if err != nil {
 		return "", err
 	}
@@ -122,7 +128,6 @@ func (a *Auth) Mail(r *http.Request, to, subject, body string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w (reconnect)", ErrNoMailbox)
 	}
-	ctx := r.Context()
 	client := a.gmail.Client(ctx, &oauth2.Token{RefreshToken: refresh})
 	raw := base64.RawURLEncoding.EncodeToString(message(from, to, subject, body))
 	payload, _ := json.Marshal(map[string]string{"raw": raw})

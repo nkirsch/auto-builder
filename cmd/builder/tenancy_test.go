@@ -720,8 +720,8 @@ func TestHubCreators(t *testing.T) {
 	h.reg.SetStatus(ctx, "jerrys", "securing", "")
 	tn, _ = h.reg.Tenant(ctx, "jerrys")
 	h.secure(ctx, tn)
-	if len(mailed) != 1 || !strings.HasPrefix(mailed[0], "nkirsch -> jerry@example.org: Your app Jerry's is live: Your app is set up and live at "+app.URL+"/jerrys.") ||
-		!strings.Contains(mailed[0], "https://hub.example/jerrys/") {
+	if len(mailed) != 1 || !strings.HasPrefix(mailed[0], "nkirsch -> jerry@example.org: Your app Jerry's is live: Your app is set up and live:\n\n"+app.URL+"/jerrys\n\n") ||
+		!strings.HasSuffix(mailed[0], "Run now works:\n\nhttps://hub.example/jerrys/\n") {
 		t.Fatalf("live mail: %q", mailed)
 	}
 

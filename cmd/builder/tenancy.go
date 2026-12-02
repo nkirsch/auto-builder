@@ -151,6 +151,7 @@ type hub struct {
 	sendOnce    func(ctx context.Context, id, title, message, link string)                   // tests: instead of h.notify.Once
 	mail        func(r *http.Request, to, subject, body string) (from string, err error)     // tests: instead of h.auth.Mail
 	mailbox     func(r *http.Request) string                                                 // tests: instead of h.auth.Mailbox
+	mailAs      func(ctx context.Context, id, to, subject, body string) (string, error)      // tests: instead of h.auth.MailAs
 }
 
 // boardOf is the tenant slug a sign-in headed for next is for, or "". A
@@ -439,6 +440,81 @@ func (h *hub) secure(ctx context.Context, t tenant.Tenant) {
 	slog.Info("app reachable; ready", "tenant", slug)
 	h.pushOnce(ctx, fmt.Sprintf("app-ready-%s-%d", slug, t.CreatedAt.Unix()), "App live: "+cmp.Or(t.Name, slug),
 		h.appURL(slug)+" answers on its domain.", h.appURL(slug))
+	h.mailLive(ctx, t)
+}
+
+// whenLive serves next once the app is live; before that its request log
+// doesn't exist, so it sends the visitor to the board, which shows the setup.
+func (h *hub) whenLive(slug string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t, err := h.reg.Tenant(r.Context(), slug)
+		if err == nil && !t.Existing && !t.Live() {
+			msg := "Logs start once this app is live"
+			if t.Status == "pending" {
+				msg = "Logs start once this app is approved and live"
+			}
+			http.Redirect(w, r, "/?m="+url.QueryEscape(msg), http.StatusSeeOther) // the board's mux adds its prefix
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// mailLive tells a creator their app is live, from the first platform admin
+// with Gmail connected. Platform admins get the push instead; a creator
+// without an address (GitHub only) gets nothing.
+func (h *hub) mailLive(ctx context.Context, t tenant.Tenant) {
+	if t.CreatedBy == "" {
+		return
+	}
+	if _, err := h.reg.PlatformAdmin(ctx, t.CreatedBy); err == nil {
+		return
+	}
+	to := strings.ToLower(t.CreatedBy)
+	if !strings.Contains(to, "@") {
+		st, err := h.reg.Store(ctx, t.Slug)
+		if err != nil {
+			slog.Warn("app live mail", "tenant", t.Slug, "err", err)
+			return
+		}
+		m, err := st.Member(ctx, t.CreatedBy)
+		if err != nil || m.Email == "" {
+			return
+		}
+		to = m.Email
+	}
+	admins, err := h.reg.PlatformAdmins(ctx)
+	if err != nil {
+		slog.Warn("app live mail", "tenant", t.Slug, "err", err)
+		return
+	}
+	send := h.mailAs
+	if send == nil {
+		send = h.auth.MailAs
+	}
+	name, base := cmp.Or(t.Name, t.Slug), strings.TrimRight(h.cfg.BaseURL, "/")
+	subject := "Your app " + name + " is live"
+	body := "Your app is set up and live at " + h.appURL(t.Slug) + ".\n\n" +
+		"Its board is " + base + "/" + t.Slug + "/: what you ask for there gets built and deployed now, " +
+		"and Run now works.\n"
+	for _, a := range admins {
+		for _, id := range []string{a.Email, a.Login} {
+			if id == "" {
+				continue
+			}
+			from, err := send(ctx, id, to, subject, body)
+			if errors.Is(err, auth.ErrNoMailbox) {
+				continue
+			}
+			if err != nil {
+				slog.Warn("app live mail", "tenant", t.Slug, "to", to, "from", from, "err", err)
+				return
+			}
+			slog.Info("app live mail", "tenant", t.Slug, "to", to, "from", from)
+			return
+		}
+	}
+	slog.Warn("app live mail: no platform admin has Gmail connected", "tenant", t.Slug, "to", to)
 }
 
 // pushOnce sends the platform admins a push with a stable id (h.sendOnce in tests).
@@ -662,8 +738,8 @@ func (h *hub) tenantFor(ctx context.Context, slug string) (*tenantRT, error) {
 	if err := b.Routes(mux); err != nil {
 		return nil, err
 	}
-	mux.Handle("GET /logs", ta.RequireAdmin(h.traffic(slug)))         // the app's traffic
-	mux.Handle("GET /visitors", ta.RequireAdmin(h.visitorsFor(slug))) // and its visitors
+	mux.Handle("GET /logs", ta.RequireAdmin(h.whenLive(slug, h.traffic(slug))))         // the app's traffic
+	mux.Handle("GET /visitors", ta.RequireAdmin(h.whenLive(slug, h.visitorsFor(slug)))) // and its visitors
 	scfg := h.cfg
 	scfg.Repo, scfg.BaseURL = t.Repo, base
 	rt := &tenantRT{

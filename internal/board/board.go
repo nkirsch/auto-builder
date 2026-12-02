@@ -344,6 +344,7 @@ type page struct {
 	// Releasing: a release is deploying (admins only); the nav shows it instead of Pending.
 	Releasing bool
 	Running   bool              // a run is requested or running
+	Setup     string            // admins: why Run now can't start yet (the app awaits approval or setup); "" once it can
 	Names     map[string]string // member logins to names, for who
 	// LinkGitHub offers Google members connecting their GitHub accounts.
 	LinkGitHub bool
@@ -390,6 +391,7 @@ func (b *Board) renderRefresh(w http.ResponseWriter, r *http.Request, name, titl
 	p.Version = b.Version()
 	if me.IsAdmin() {
 		p.Pending, p.Releasing = b.releaseState(r.Context())
+		p.Setup = b.provisioning(r.Context()).runsHeld()
 	}
 	p.LinkGitHub = b.Auth != nil && b.Auth.CanLinkGitHub() && me.Email != ""
 	for _, o := range opts {

@@ -14,7 +14,8 @@
   <p class="hint">Makes the app for someone else: they become its admin too, it counts as their one app, and they find it under Apps once they sign in here.</p>
   {{if .Data.Provisions}}<label><input type="checkbox" name="existing"{{if .Data.Existing}} checked{{end}}> Existing repo</label>{{end}}
   <p class="hint">{{if not .Data.Provisions}}This hub doesn't provision apps; each is an existing repo: {{end}}An app already served at &lt;slug&gt;.{{.Data.Host}} that deploys itself: nothing is provisioned, and items ship once its <code>/health</code> reports the merge in <code>sha</code>. The hub's GitHub App must be installed on the repo.</p>
-  {{else}}<p class="hint">Your app: a new repo, {{.Data.Org}}/&lt;slug&gt;, built from the template, with its own board where you're the admin. You get one; pick the slug with care.</p>{{end}}
+  {{else}}<p class="hint">Your app: a new repo, {{.Data.Org}}/&lt;slug&gt;, built from the template, with its own board where you're the admin. You get one; pick the slug with care.</p>
+  <p class="hint">Three steps after Create: a platform admin approves it, it's set up automatically, then it's live at &lt;slug&gt;.{{.Data.Host}}. Its board shows where it is, you'll get an email at each step, and you can file asks there in the meantime.</p>{{end}}
   <button>Create</button>
 </form>
 {{end}}

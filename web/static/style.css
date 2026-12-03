@@ -75,7 +75,15 @@ form.inline button.link { color: var(--accent); font: inherit; }
 .provisioning { border-left: 3px solid var(--warn); padding: 8px 12px; margin-bottom: 16px; background: var(--card); }
 .provisioning h2 { margin-top: 0; }
 .provisioning progress { width: 100%; }
-.provisioning ol { padding-left: 20px; }
+.provisioning details ol { padding-left: 20px; }
+.provisioning summary { cursor: pointer; color: var(--muted); }
+.app-stages { display: flex; list-style: none; padding: 0; margin: 4px 0 12px; gap: 6px; counter-reset: stage; }
+.app-stages li { flex: 1; counter-increment: stage; padding: 6px 8px; border-top: 3px solid var(--line); color: var(--muted); font-size: 14px; }
+.app-stages li::before { content: counter(stage) ". "; }
+.app-stages .stage-done { border-color: var(--ok); color: var(--ok); }
+.app-stages .stage-done::before { content: "✓ "; }
+.app-stages .stage-current { border-color: var(--warn); color: var(--fg); font-weight: 600; }
+.app-stages .stage-failed { border-color: var(--bad); color: var(--bad); font-weight: 600; }
 .provisioning .bad, .step-failed { color: var(--bad); }
 .step-done .muted { color: var(--ok); }
 .step-running .muted { color: var(--warn); }

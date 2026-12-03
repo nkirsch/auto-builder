@@ -1,19 +1,33 @@
 {{define "content"}}
 {{with .Data.Provisioning}}
 <section class="provisioning">
-  {{if eq .Status "pending"}}
-  <h2>Waiting for approval</h2>
-  <p class="hint">A platform admin reviews each new app before it's set up. Once it's approved, its repo and domain are made and the board's first run builds the site. You can file asks in the meantime.</p>
-  {{else}}
-  <h2>{{if eq .Status "failed"}}Setting up this app failed{{else if eq .Status "securing"}}Waiting for the app's domain and certificate{{else}}Setting up this app{{end}}</h2>
-  <progress max="100" value="{{.Percent}}">{{.Percent}}%</progress>
-  <ol>
-    {{range .Steps}}<li class="step-{{.State}}">{{.Name}} <span class="muted">{{.State}}</span>{{with .Error}} <span class="bad">{{.}}</span>{{end}}</li>
+  <ol class="app-stages">
+    {{range .Stages}}<li class="stage-{{.State}}"{{if eq .State "current"}} aria-current="step"{{end}}>{{.Name}}</li>
     {{end}}
   </ol>
-  {{if eq .Status "failed"}}{{if not .Steps}}{{with .Error}}<p class="bad">{{.}}</p>{{end}}{{end}}{{if $.Me.IsAdmin}}<form method="post" action="{{base}}/admin/provision"><button>Provision (retry)</button></form>{{end}}
-  {{else}}<p class="hint">The board works already; this page reloads until the app at its domain does too.</p>{{end}}
+  {{if eq .Status "pending"}}
+  <h2>Waiting for your app to be approved</h2>
+  <p>A platform admin reviews each new app. Once it's approved, it's set up automatically: there's nothing for you to do, and you'll get an email when it's live.</p>
+  {{else if eq .Status "failed"}}
+  <h2>Setting up this app failed</h2>
+  <p>{{if $.Me.IsAdmin}}Retry below, or a platform admin will look into it.{{else}}A platform admin will look into it.{{end}}</p>
+  {{else if eq .Status "securing"}}
+  <h2>Almost live</h2>
+  <p>The app is built; its domain and certificate are on the way. Asks already get built. You'll get an email when it's live.</p>
+  {{else}}
+  <h2>Setting up this app</h2>
+  <p>Approved. Its repo, service and domain are being made automatically: there's nothing for you to do, and you'll get an email when it's live.</p>
   {{end}}
+  {{if .Steps}}<details{{if eq .Status "failed"}} open{{end}}>
+    <summary>Details</summary>
+    <progress max="100" value="{{.Percent}}">{{.Percent}}%</progress>
+    <ol>
+      {{range .Steps}}<li class="step-{{.State}}">{{.Name}} <span class="muted">{{.State}}</span>{{with .Error}} <span class="bad">{{.}}</span>{{end}}</li>
+      {{end}}
+    </ol>
+  </details>{{end}}
+  {{if eq .Status "failed"}}{{if not .Steps}}{{with .Error}}<p class="bad">{{.}}</p>{{end}}{{end}}{{if $.Me.IsAdmin}}<form method="post" action="{{base}}/admin/provision"><button>Provision (retry)</button></form>{{end}}{{end}}
+  {{if ne .Status "securing"}}<p class="hint">While you wait, file what you'd like built first with <a href="{{base}}/items/new">New ask</a>; it's built once the app is live.</p>{{end}}
 </section>
 {{end}}
 <div class="row">

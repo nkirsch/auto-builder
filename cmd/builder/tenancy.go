@@ -460,10 +460,27 @@ func (h *hub) whenLive(slug string, next http.Handler) http.Handler {
 	})
 }
 
-// mailLive tells a creator their app is live, from the first platform admin
-// with Gmail connected. Platform admins get the push instead; a creator
-// without an address (GitHub only) gets nothing.
+// mailLive tells a creator their app is live.
 func (h *hub) mailLive(ctx context.Context, t tenant.Tenant) {
+	name, base := cmp.Or(t.Name, t.Slug), strings.TrimRight(h.cfg.BaseURL, "/")
+	// Each link on its own line, so no mail app takes punctuation into it.
+	h.mailAppCreator(ctx, t, "Your app "+name+" is live", "Your app is set up and live:\n\n"+h.appURL(t.Slug)+"\n\n"+
+		"What you ask for on its board gets built and deployed now, and Run now works:\n\n"+
+		base+"/"+t.Slug+"/\n")
+}
+
+// mailApproved tells a creator their app was approved and is being set up.
+func (h *hub) mailApproved(ctx context.Context, t tenant.Tenant) {
+	name, base := cmp.Or(t.Name, t.Slug), strings.TrimRight(h.cfg.BaseURL, "/")
+	h.mailAppCreator(ctx, t, "Your app "+name+" is approved", "Your app was approved and is being set up automatically; "+
+		"there's nothing for you to do. You'll get another email when it's live at:\n\n"+h.appURL(t.Slug)+"\n\n"+
+		"Its board shows the progress, and you can file asks there in the meantime:\n\n"+base+"/"+t.Slug+"/\n")
+}
+
+// mailAppCreator mails an app's creator from the first platform admin with
+// Gmail connected. Platform admins get pushes instead; a creator without an
+// address (GitHub only) gets nothing.
+func (h *hub) mailAppCreator(ctx context.Context, t tenant.Tenant, subject, body string) {
 	if t.CreatedBy == "" {
 		return
 	}
@@ -474,7 +491,7 @@ func (h *hub) mailLive(ctx context.Context, t tenant.Tenant) {
 	if !strings.Contains(to, "@") {
 		st, err := h.reg.Store(ctx, t.Slug)
 		if err != nil {
-			slog.Warn("app live mail", "tenant", t.Slug, "err", err)
+			slog.Warn("creator mail", "tenant", t.Slug, "err", err)
 			return
 		}
 		m, err := st.Member(ctx, t.CreatedBy)
@@ -485,19 +502,13 @@ func (h *hub) mailLive(ctx context.Context, t tenant.Tenant) {
 	}
 	admins, err := h.reg.PlatformAdmins(ctx)
 	if err != nil {
-		slog.Warn("app live mail", "tenant", t.Slug, "err", err)
+		slog.Warn("creator mail", "tenant", t.Slug, "err", err)
 		return
 	}
 	send := h.mailAs
 	if send == nil {
 		send = h.auth.MailAs
 	}
-	name, base := cmp.Or(t.Name, t.Slug), strings.TrimRight(h.cfg.BaseURL, "/")
-	subject := "Your app " + name + " is live"
-	// Each link on its own line, so no mail app takes punctuation into it.
-	body := "Your app is set up and live:\n\n" + h.appURL(t.Slug) + "\n\n" +
-		"What you ask for on its board gets built and deployed now, and Run now works:\n\n" +
-		base + "/" + t.Slug + "/\n"
 	for _, a := range admins {
 		for _, id := range []string{a.Email, a.Login} {
 			if id == "" {
@@ -508,14 +519,14 @@ func (h *hub) mailLive(ctx context.Context, t tenant.Tenant) {
 				continue
 			}
 			if err != nil {
-				slog.Warn("app live mail", "tenant", t.Slug, "to", to, "from", from, "err", err)
+				slog.Warn("creator mail", "tenant", t.Slug, "to", to, "from", from, "err", err)
 				return
 			}
-			slog.Info("app live mail", "tenant", t.Slug, "to", to, "from", from)
+			slog.Info("creator mail", "tenant", t.Slug, "to", to, "from", from)
 			return
 		}
 	}
-	slog.Warn("app live mail: no platform admin has Gmail connected", "tenant", t.Slug, "to", to)
+	slog.Warn("creator mail: no platform admin has Gmail connected", "tenant", t.Slug, "to", to)
 }
 
 // pushOnce sends the platform admins a push with a stable id (h.sendOnce in tests).
@@ -1308,6 +1319,8 @@ func (h *hub) approve(w http.ResponseWriter, r *http.Request) {
 			// failed, so the board's Provision (retry) and /admin's Provision can start it again
 			h.reg.SetStatus(context.WithoutCancel(r.Context()), slug, "failed", "provisioning didn't start: "+err.Error())
 			msg = "Approved " + slug + ", but provisioning didn't start: " + err.Error()
+		} else if t, err := h.reg.Tenant(r.Context(), slug); err == nil {
+			h.mailApproved(context.WithoutCancel(r.Context()), t)
 		}
 	}
 	http.Redirect(w, r, "/admin?flash="+url.QueryEscape(msg), http.StatusSeeOther)

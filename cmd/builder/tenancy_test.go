@@ -426,7 +426,7 @@ func TestHubSecuring(t *testing.T) {
 	}
 
 	h.reg.SetStatus(ctx, "alpha", "securing", "")
-	if !strings.Contains(do(h, srv, "nick@example.org", "GET", "/alpha/", nil).Body.String(), "Waiting for the app") {
+	if !strings.Contains(do(h, srv, "nick@example.org", "GET", "/alpha/", nil).Body.String(), "<h2>Almost live</h2>") {
 		t.Error("securing board without its panel")
 	}
 	if w := do(h, srv, "nick@example.org", "POST", "/alpha/admin/run", url.Values{}); !strings.Contains(w.Header().Get("Location"), "Started") {
@@ -646,6 +646,10 @@ func TestHubCreators(t *testing.T) {
 	if strings.Contains(w.Body.String(), `name="existing"`) {
 		t.Error("a creator may pick an existing repo")
 	}
+	if !strings.Contains(w.Body.String(), "a platform admin approves it, it&#39;s set up automatically, then it&#39;s live") &&
+		!strings.Contains(w.Body.String(), "a platform admin approves it, it's set up automatically, then it's live") {
+		t.Error("new app form doesn't explain approval")
+	}
 	// A creator can't name the repo or bring an existing one.
 	prov := &fakeJob{}
 	h.provisioner = prov
@@ -673,8 +677,11 @@ func TestHubCreators(t *testing.T) {
 	if m, err := st.Member(ctx, "jerry"); err != nil || m.Role != "admin" {
 		t.Fatalf("jerry on his board: %+v %v", m, err)
 	}
-	if w := do(h, srv, "jerry", "GET", "/jerrys/", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for approval") {
-		t.Fatalf("pending board: %d %.300s", w.Code, w.Body.String())
+	// The form says what follows Create, and the board shows where the app is.
+	if w := do(h, srv, "jerry", "GET", "/jerrys/", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "Waiting for your app to be approved") ||
+		!strings.Contains(w.Body.String(), `<li class="stage-current" aria-current="step">Approval</li>`) ||
+		!strings.Contains(w.Body.String(), `<li class="stage-todo">Setup</li>`) || !strings.Contains(w.Body.String(), `href="/jerrys/items/new">New ask</a>; it's built once the app is live`) {
+		t.Fatalf("pending board: %d %s", w.Code, w.Body.String())
 	}
 	if body := do(h, srv, "jerry", "GET", "/jerrys/runs", nil).Body.String(); !strings.Contains(body, "Runs start once a platform admin approves this app") ||
 		strings.Contains(body, `action="/jerrys/admin/run"`) {
@@ -697,17 +704,6 @@ func TestHubCreators(t *testing.T) {
 	if len(prov.launches) != 0 {
 		t.Fatalf("Provision skipped approval: %v", prov.launches)
 	}
-	code(do(h, srv, "nkirsch", "POST", "/admin/tenants/jerrys/approve", url.Values{}), 303)
-	do(h, srv, "nkirsch", "POST", "/admin/tenants/jerrys/approve", url.Values{})
-	if tn, _ := h.reg.Tenant(ctx, "jerrys"); tn.Status != "provisioning" || len(prov.launches) != 1 ||
-		prov.launches[0]["TENANT"] != "jerrys" || prov.launches[0]["ACTION"] != "create" {
-		t.Fatalf("approve: %s %v", tn.Status, prov.launches)
-	}
-
-	// Once it's live, the creator hears by mail from the first platform admin with Gmail.
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	defer app.Close()
-	h.appBase = func(slug string) string { return app.URL + "/" + slug }
 	var mailed []string
 	h.mailAs = func(_ context.Context, from, to, subject, body string) (string, error) {
 		if from == "nick@example.org" {
@@ -717,6 +713,27 @@ func TestHubCreators(t *testing.T) {
 		return from, nil
 	}
 	st.SetMemberEmail(ctx, "jerry", "jerry@example.org")
+	code(do(h, srv, "nkirsch", "POST", "/admin/tenants/jerrys/approve", url.Values{}), 303)
+	do(h, srv, "nkirsch", "POST", "/admin/tenants/jerrys/approve", url.Values{})
+	if tn, _ := h.reg.Tenant(ctx, "jerrys"); tn.Status != "provisioning" || len(prov.launches) != 1 ||
+		prov.launches[0]["TENANT"] != "jerrys" || prov.launches[0]["ACTION"] != "create" {
+		t.Fatalf("approve: %s %v", tn.Status, prov.launches)
+	}
+	// Approval mails the creator once, and the board moves to Setup.
+	if len(mailed) != 1 || !strings.HasPrefix(mailed[0], "nkirsch -> jerry@example.org: Your app Jerry's is approved: Your app was approved and is being set up automatically") ||
+		!strings.HasSuffix(mailed[0], "in the meantime:\n\nhttps://hub.example/jerrys/\n") {
+		t.Fatalf("approved mail: %q", mailed)
+	}
+	mailed = nil
+	if body := do(h, srv, "jerry@example.org", "GET", "/jerrys/", nil).Body.String(); !strings.Contains(body, `<li class="stage-done">Approval</li>`) ||
+		!strings.Contains(body, `<li class="stage-current" aria-current="step">Setup</li>`) || !strings.Contains(body, "<h2>Setting up this app</h2>") {
+		t.Errorf("approved board: %s", body)
+	}
+
+	// Once it's live, the creator hears by mail from the first platform admin with Gmail.
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer app.Close()
+	h.appBase = func(slug string) string { return app.URL + "/" + slug }
 	h.reg.SetStatus(ctx, "jerrys", "securing", "")
 	tn, _ = h.reg.Tenant(ctx, "jerrys")
 	h.secure(ctx, tn)

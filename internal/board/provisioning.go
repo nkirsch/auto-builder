@@ -32,6 +32,24 @@ func (p *Provisioning) Percent() int {
 	return done * 100 / len(p.Steps)
 }
 
+// Stage is one of the three steps a new app goes through, as its creator
+// sees them: State is done, current, failed or todo.
+type Stage struct {
+	Name, State string
+}
+
+// Stages is the app's place in Approval → Setup → Live.
+func (p *Provisioning) Stages() []Stage {
+	approval, setup := "done", "current"
+	switch p.Status {
+	case "pending":
+		approval, setup = "current", "todo"
+	case "failed":
+		setup = "failed"
+	}
+	return []Stage{{"Approval", approval}, {"Setup", setup}, {"Live", "todo"}}
+}
+
 // runsHeld says why runs can't start while the app is set up: "" on a
 // single board, once the app is live (securing included), or with no setup.
 func (p *Provisioning) runsHeld() string {

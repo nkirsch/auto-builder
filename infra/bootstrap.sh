@@ -124,7 +124,7 @@ secret TICK_TOKEN "$(openssl rand -hex 32)"
 secret STATS_TOKEN "$(openssl rand -hex 32)" # the hub's Apps page reads GET /api/stats with it
 # Filled in by hand (see DESIGN.md manual steps); created empty-less so Cloud Run can mount them.
 for s in GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET ANTHROPIC_API_KEY GH_APP_ID \
-  GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY; do
+  GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY; do
   secret "$s" "unset"
 done
 
@@ -144,7 +144,7 @@ for a in builder-server builder-runner builder-deployer; do
 done
 # Least privilege: each SA gets only the roles and secrets it uses, scoped to
 # the resource where IAM allows it. Older broad grants are removed on re-run.
-SERVER_SECRETS="DATABASE_URL SESSION_KEY TICK_TOKEN STATS_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GH_APP_ID GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY"
+SERVER_SECRETS="DATABASE_URL SESSION_KEY TICK_TOKEN STATS_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY GH_APP_ID GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY"
 if [ -n "$HOME_HOST" ]; then
   if ! g secrets describe HOME_HOST >/dev/null 2>&1; then
     printf '%s' "$HOME_HOST" | g secrets create HOME_HOST --replication-policy automatic --data-file -
@@ -240,6 +240,11 @@ fi
 if ! g run services describe "$SERVICE" --region "$HUB_REGION" --format json | grep -q GOOGLE_CLIENT_ID; then
   g run services update "$SERVICE" --region "$HUB_REGION" \
     --update-secrets "$(mounts "GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET")" >/dev/null
+fi
+# ...and Apple's...
+if ! g run services describe "$SERVICE" --region "$HUB_REGION" --format json | grep -q APPLE_CLIENT_ID; then
+  g run services update "$SERVICE" --region "$HUB_REGION" \
+    --update-secrets "$(mounts "APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY")" >/dev/null
 fi
 # ...as do boards from before HOME_HOST, once it's set...
 if [[ " $SERVER_SECRETS " == *" HOME_HOST "* ]] && ! g run services describe "$SERVICE" --region "$HUB_REGION" --format json | grep -q '"HOME_HOST"'; then

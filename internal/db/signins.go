@@ -12,7 +12,7 @@ const SignInKeep = 90 * 24 * time.Hour
 // SignIn is one sign-in attempt.
 type SignIn struct {
 	At        time.Time
-	Provider  string // github or google
+	Provider  string // github, google or apple
 	Identity  string // GitHub login or lower-cased address; "" when the provider never said
 	Result    string // SignInOK or why it failed
 	Board     string // multi-tenant mode: the tenant's slug; "" when unknown or on a single board
@@ -26,6 +26,7 @@ const (
 	SignInNotMember   = "not a member"
 	SignInGoogleOnly  = "Google only"
 	SignInUnverified  = "unverified email"
+	SignInHiddenEmail = "hidden email" // Apple's private relay address
 	SignInExchange    = "exchange failed"
 	SignInProfile     = "profile failed"
 	SignInStateBad    = "state mismatch"

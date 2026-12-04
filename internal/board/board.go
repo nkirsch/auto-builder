@@ -1615,7 +1615,7 @@ func (b *Board) login(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, next, http.StatusFound)
 		return
 	}
-	b.render(w, r, "login", "Sign in", map[string]any{"Next": next, "GitHub": b.Auth.GitHub(), "Google": b.Auth.Google()}, b.sharePreview(r, next))
+	b.render(w, r, "login", "Sign in", map[string]any{"Next": next, "GitHub": b.Auth.GitHub(), "Google": b.Auth.Google(), "Apple": b.Auth.Apple(), "AppleHelp": auth.AppleShareHint}, b.sharePreview(r, next))
 }
 
 // sharePreview sets an item's preview when next is a valid share link.

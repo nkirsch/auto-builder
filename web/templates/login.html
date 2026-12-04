@@ -6,6 +6,8 @@
   {{else}}{{template "brand-login" .}}{{end}}
   {{if .Data.Google}}<a class="button" href="{{base}}/auth/google?next={{.Data.Next}}">Sign in with Google</a>{{end}}
   {{if .Data.GitHub}}<a class="button{{if .Data.Google}} secondary{{end}}" href="{{base}}/auth/github?next={{.Data.Next}}">Sign in with GitHub</a>{{end}}
+  {{if .Data.Apple}}<a class="button secondary" href="{{base}}/auth/apple?next={{.Data.Next}}">Sign in with Apple</a>
+  <p class="hint">{{.Data.AppleHelp}}</p>{{end}}
   <p class="hint">Members only. Not a member? Ask the admin to add you.</p>
 </section>
 {{end}}

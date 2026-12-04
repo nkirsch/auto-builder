@@ -1,9 +1,10 @@
-// Package auth implements GitHub and Google OAuth sign-in, signed session
+// Package auth implements GitHub, Google and Apple sign-in, signed session
 // cookies and member checks.
 package auth
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -50,8 +51,10 @@ type Config struct {
 	ClientSecret       string
 	GoogleClientID     string
 	GoogleClientSecret string
-	SessionKey         []byte
-	DevLogin           string // honoured only when BaseURL is localhost
+	// Sign in with Apple: the Services ID, team, key ID and .p8 key.
+	AppleClientID, AppleTeamID, AppleKeyID, AppleKey string
+	SessionKey                                       []byte
+	DevLogin                                         string // honoured only when BaseURL is localhost
 
 	// Multi is multi-tenant mode (TENANCY.md): signing in records only who
 	// you are, a GitHub login or a Google address, and each board resolves
@@ -86,6 +89,8 @@ type Auth struct {
 	oauth    *oauth2.Config
 	google   *oauth2.Config
 	gmail    *oauth2.Config // Google with gmail.send, for admins' mail
+	apple    *oauth2.Config
+	appleKey *ecdsa.PrivateKey
 	secure   bool
 	dev      bool
 	origin   string // scheme://host of BaseURL
@@ -111,6 +116,13 @@ func New(cfg Config, store *db.Store) (*Auth, error) {
 		rand.Read(cfg.SessionKey)
 	}
 	base := strings.TrimSuffix(cfg.BaseURL, "/")
+	var appleKey *ecdsa.PrivateKey
+	if cfg.AppleClientID != "" {
+		// A bad key turns Apple off rather than keeping the hub down.
+		if appleKey, err = parseAppleKey(cfg.AppleKey); err != nil {
+			slog.Error("Sign in with Apple off", "err", err)
+		}
+	}
 	return &Auth{
 		cfg:   cfg,
 		store: store,
@@ -134,6 +146,13 @@ func New(cfg Config, store *db.Store) (*Auth, error) {
 			RedirectURL:  base + "/auth/gmail/callback",
 			Scopes:       []string{"openid", "email", "https://www.googleapis.com/auth/gmail.send"},
 		},
+		apple: &oauth2.Config{
+			ClientID:    cfg.AppleClientID,
+			Endpoint:    apple,
+			RedirectURL: base + "/auth/apple/callback",
+			Scopes:      []string{"name", "email"},
+		},
+		appleKey: appleKey,
 		secure:   u.Scheme == "https",
 		dev:      local && cfg.DevLogin != "",
 		origin:   u.Scheme + "://" + u.Host,
@@ -159,6 +178,7 @@ func (a *Auth) ForTenant(store *db.Store, prefix string) *Auth {
 func (a *Auth) TenantRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/github", a.handleGitHub)
 	mux.HandleFunc("GET /auth/google", a.handleGoogle)
+	mux.HandleFunc("GET /auth/apple", a.handleApple)
 	mux.HandleFunc("GET /auth/gmail", a.handleGmail)
 	mux.HandleFunc("GET /auth/github/link", a.handleLink)
 	mux.HandleFunc("POST /auth/github/unlink", a.handleUnlink)
@@ -172,7 +192,15 @@ func (a *Auth) cookie() string {
 	return sessionCookie
 }
 
-var errGoogleOnly = errors.New("signs in with Google")
+var errGoogleOnly = errors.New("signs in with an email address")
+
+// byEmail names how a member with an email signs in.
+func (a *Auth) byEmail() string {
+	if a.Apple() {
+		return "Google or Apple"
+	}
+	return "Google"
+}
 
 // member resolves the session's identity on this board. In multi mode an
 // address is a Google sign-in and anything else a GitHub login.
@@ -249,7 +277,7 @@ func (a *Auth) Require(next http.Handler) http.Handler {
 		}
 		if errors.Is(err, errGoogleOnly) {
 			w.WriteHeader(http.StatusForbidden)
-			fmt.Fprintf(w, "%s signs in with Google.\n", login)
+			fmt.Fprintf(w, "%s signs in with %s.\n", login, a.byEmail())
 			return
 		}
 		if err != nil {
@@ -374,7 +402,7 @@ func (a *Auth) verify(value string, now time.Time) (string, time.Time, bool) {
 }
 
 // Routes registers /auth/github, /auth/callback, /auth/google,
-// /auth/google/callback, /auth/gmail, /auth/gmail/callback,
+// /auth/google/callback, /auth/apple, /auth/apple/callback, /auth/gmail, /auth/gmail/callback,
 // /auth/github/link, /auth/github/unlink, /auth/logout, and /auth/app and
 // /auth/app/redeem (app.go).
 // The /auth/login page itself is served by the board.
@@ -383,6 +411,8 @@ func (a *Auth) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/callback", a.handleCallback)
 	mux.HandleFunc("GET /auth/google", a.handleGoogle)
 	mux.HandleFunc("GET /auth/google/callback", a.handleGoogleCallback)
+	mux.HandleFunc("GET /auth/apple", a.handleApple)
+	mux.HandleFunc("POST /auth/apple/callback", a.handleAppleCallback)
 	mux.HandleFunc("GET /auth/gmail", a.handleGmail)
 	mux.HandleFunc("GET /auth/gmail/callback", a.handleGmailCallback)
 	mux.HandleFunc("GET /auth/github/link", a.handleLink)
@@ -475,9 +505,13 @@ func (a *Auth) startLink(w http.ResponseWriter, r *http.Request, oc *oauth2.Conf
 	if link {
 		next = "link|" + next // next starts with "/", so this can't be a path
 	}
+	sameSite := http.SameSiteLaxMode
+	if oc == a.apple && a.secure {
+		sameSite = http.SameSiteNoneMode // Apple's callback is a cross-site POST
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name: stateCookie, Value: state + "|" + next, Path: a.authPath, MaxAge: 600,
-		HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteLaxMode,
+		HttpOnly: true, Secure: a.secure, SameSite: sameSite,
 	})
 	http.Redirect(w, r, oc.AuthCodeURL(state, opts...), http.StatusFound)
 }
@@ -497,7 +531,7 @@ func (a *Auth) checkLinkState(w http.ResponseWriter, r *http.Request, provider s
 		return "", false, false
 	}
 	state, next, _ := strings.Cut(c.Value, "|")
-	if subtle.ConstantTimeCompare([]byte(state), []byte(r.URL.Query().Get("state"))) != 1 {
+	if subtle.ConstantTimeCompare([]byte(state), []byte(r.FormValue("state"))) != 1 {
 		a.record(r, provider, "", db.SignInStateBad, next)
 		http.Error(w, "bad sign-in state; try again", http.StatusBadRequest)
 		return "", false, false
@@ -564,7 +598,7 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if err == nil && !m.GitHubSignIn() {
 		a.record(r, "github", user.Login, db.SignInGoogleOnly, next)
 		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprintf(w, "%s signs in with Google.\n", user.Login)
+		fmt.Fprintf(w, "%s signs in with %s.\n", user.Login, a.byEmail())
 		return
 	}
 	// A non-member gets a session too, and Require turns them away.
@@ -604,16 +638,23 @@ func (a *Auth) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Google sign-in failed", http.StatusBadGateway)
 		return
 	}
+	a.emailSignIn(w, r, "google", strings.ToLower(user.Email), user.Name, user.Picture, next)
+}
+
+// emailSignIn signs in a verified address: in multi mode as itself, else as
+// the member with that email. An empty name or avatar keeps the one on file.
+func (a *Auth) emailSignIn(w http.ResponseWriter, r *http.Request, provider, email, name, avatar, next string) {
 	if a.cfg.Multi {
 		// The board records the outcome on the first visit (recordFirstVisit).
-		a.signIn(w, r, strings.ToLower(user.Email), user.Name, user.Picture, next)
+		name, avatar = a.keepProfile(r.Context(), email, name, avatar)
+		a.signIn(w, r, email, name, avatar, next)
 		return
 	}
-	m, err := a.store.MemberByEmail(r.Context(), user.Email)
+	m, err := a.store.MemberByEmail(r.Context(), email)
 	if errors.Is(err, db.ErrNotFound) {
-		a.record(r, "google", strings.ToLower(user.Email), db.SignInNotMember, next)
+		a.record(r, provider, email, db.SignInNotMember, next)
 		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprintf(w, "%s is not a member of this board. Ask the admin to add you.\n", user.Email)
+		fmt.Fprintf(w, "%s is not a member of this board. Ask the admin to add you.\n", email)
 		return
 	}
 	if err != nil {
@@ -621,8 +662,14 @@ func (a *Auth) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	a.record(r, "google", strings.ToLower(user.Email), db.SignInOK, next)
-	if err := a.store.TouchMember(r.Context(), m.Login, user.Name, user.Picture); err != nil {
+	a.record(r, provider, email, db.SignInOK, next)
+	if name == "" {
+		name = m.Name
+	}
+	if avatar == "" {
+		avatar = m.AvatarURL
+	}
+	if err := a.store.TouchMember(r.Context(), m.Login, name, avatar); err != nil {
 		slog.Error("touch member", "err", err)
 	}
 	a.setSession(w, r, m.Login, next)

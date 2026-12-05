@@ -159,7 +159,8 @@ tick (`POST /api/gate/tick` every 10 min, bearer `TICK_TOKEN`):
 Held off when the reported agent cost over the last 30 days has reached the
 admin-set spend limit (`settings.spend_limit_usd`, default $20; Run now
 doesn't override it, and a run in flight can go over since its cost lands
-at finish). Also held off when: a run is `requested`/`running` (the tick fails a `running`
+at finish). When the limit holds back a run the board otherwise warrants,
+the admins get a signal push, once a day per limit. Also held off when: a run is `requested`/`running` (the tick fails a `running`
 row older than 70 min and a `requested` row never claimed within 15 min), or
 the last run failed < 30 min ago (activity triggers only; Run now overrides).
 Trigger 2 counts items in `open` or `building`, so feedback on an open PR

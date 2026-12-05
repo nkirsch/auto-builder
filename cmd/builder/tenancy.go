@@ -149,9 +149,11 @@ type hub struct {
 	alertedAt   time.Time                                                                    // the 5xx window last alerted on
 	countErrsIn func(ctx context.Context, view string, since, before time.Time) (int, error) // tests: instead of the log view
 	sendOnce    func(ctx context.Context, id, title, message, link string)                   // tests: instead of h.notify.Once
-	mail        func(r *http.Request, to, subject, body string) (from string, err error)     // tests: instead of h.auth.Mail
-	mailbox     func(r *http.Request) string                                                 // tests: instead of h.auth.Mailbox
-	mailAs      func(ctx context.Context, id, to, subject, body string) (string, error)      // tests: instead of h.auth.MailAs
+	limitMu     sync.Mutex
+	limitSent   map[string]string                                                        // the last spend-limit push id, by limit (limits.go)
+	mail        func(r *http.Request, to, subject, body string) (from string, err error) // tests: instead of h.auth.Mail
+	mailbox     func(r *http.Request) string                                             // tests: instead of h.auth.Mailbox
+	mailAs      func(ctx context.Context, id, to, subject, body string) (string, error)  // tests: instead of h.auth.MailAs
 }
 
 // boardOf is the tenant slug a sign-in headed for next is for, or "". A
@@ -558,7 +560,8 @@ func (h *hub) provisioning(ctx context.Context, slug string) *board.Provisioning
 }
 
 // hold stops launches past the platform's run cap or spend limit.
-func (h *hub) hold(ctx context.Context) (string, error) {
+// slug is the app being held, for the push when the spend limit holds it.
+func (h *hub) hold(ctx context.Context, slug string) (string, error) {
 	set, err := h.reg.Settings(ctx)
 	if err != nil {
 		return "", err
@@ -587,6 +590,7 @@ func (h *hub) hold(ctx context.Context) (string, error) {
 		spent += c.Last30Days
 	}
 	if spent >= set.SpendLimit {
+		h.platformLimited(ctx, slug, spent, set.SpendLimit)
 		return fmt.Sprintf("all apps spent $%.2f in 30 days (the limit is $%.2f)", spent, set.SpendLimit), nil
 	}
 	return "", nil
@@ -677,7 +681,9 @@ func (h *hub) tenantFor(ctx context.Context, slug string) (*tenantRT, error) {
 			} else if !t.Live() {
 				return "the app is " + t.Status + ", not ready", nil
 			}
-			return h.hold(ctx)
+			return h.hold(ctx, slug)
+		}, Limited: func(ctx context.Context, spent, limit float64) {
+			h.tenantLimited(ctx, slug, t.Name, spent, limit)
 		}}
 	ta := h.auth.ForTenant(st, prefix)
 	deployed, err := h.deployed(ctx, t)

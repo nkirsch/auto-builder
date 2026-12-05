@@ -50,6 +50,25 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+func TestSpendHeld(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name string
+		s    db.GateState
+		want bool
+	}{
+		{"over with approved work", db.GateState{ApprovedOpen: true, Spend30: 53, SpendLimit: 50}, true},
+		{"over with activity", db.GateState{NewActivity: true, Spend30: 50, SpendLimit: 50}, true},
+		{"over with nothing to do", db.GateState{Spend30: 53, SpendLimit: 50}, false},
+		{"over while a run is active", db.GateState{Active: true, ApprovedOpen: true, Spend30: 53, SpendLimit: 50}, false},
+		{"under", db.GateState{ApprovedOpen: true, Spend30: 49, SpendLimit: 50}, false},
+	} {
+		if got := spendHeld(c.s, now, "tick", time.Hour); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+}
+
 // fakeLauncher launches as "exec-<id>" and records cancels.
 type fakeLauncher struct{ cancelled []string }
 

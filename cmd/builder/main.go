@@ -289,6 +289,11 @@ func run() error {
 
 	g := &gate.Gate{Store: st, Launcher: launcher, Idle: time.Duration(cfg.IdleHours) * time.Hour}
 	push := notify.New(cfg.SignalURL)
+	g.Limited = func(ctx context.Context, spent, limit float64) {
+		// Signal delivers an id once: one push a day per limit.
+		push.Once(ctx, fmt.Sprintf("spend-limit-%.2f-%s", limit, time.Now().UTC().Format("2006-01-02")), "Spend limit reached",
+			fmt.Sprintf("The board spent $%.2f in 30 days, past its $%.2f limit; approved items are waiting.", spent, limit), cfg.BaseURL)
+	}
 	b := &board.Board{
 		Store: st, Storage: storage, Auth: a, Gate: g,
 		Push: push, Quiet: cfg.Quiet,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 
@@ -35,6 +36,9 @@ type Gate struct {
 	// Hold, when set, can stop a launch the board's own state allows: the
 	// multi-tenant run cap and spend limit. It returns why, or "".
 	Hold func(ctx context.Context) (string, error)
+	// Limited, when set, hears that the board's spend limit held back a run
+	// the board otherwise warranted.
+	Limited func(ctx context.Context, spent, limit float64)
 
 	mu      sync.Mutex // serialises Check so concurrent activity doesn't double-launch
 	pending chan struct{}
@@ -68,6 +72,16 @@ func Decide(s db.GateState, now time.Time, trigger string, idle time.Duration) (
 	return false, "nothing to do"
 }
 
+// spendHeld reports whether the spend limit alone stops a launch.
+func spendHeld(s db.GateState, now time.Time, trigger string, idle time.Duration) bool {
+	if s.Spend30 < s.SpendLimit {
+		return false
+	}
+	s.SpendLimit = math.Inf(1)
+	ok, _ := Decide(s, now, trigger, idle)
+	return ok
+}
+
 // Check evaluates the gate and launches if warranted.
 func (g *Gate) Check(ctx context.Context, trigger string) (int, error) {
 	g.mu.Lock()
@@ -82,6 +96,9 @@ func (g *Gate) Check(ctx context.Context, trigger string) (int, error) {
 			return 0, holdErr(s)
 		}
 		slog.Debug("gate hold", "trigger", trigger, "reason", reason)
+		if g.Limited != nil && spendHeld(s, time.Now(), trigger, g.Idle) {
+			g.Limited(ctx, s.Spend30, s.SpendLimit)
+		}
 		return 0, nil
 	}
 	if held, err := g.held(ctx); err != nil || held != "" {

@@ -204,6 +204,7 @@ func newHub(ctx context.Context, cfg config, reg *tenant.Registry, storage store
 	a, err := auth.New(auth.Config{
 		BaseURL: cfg.BaseURL, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
 		GoogleClientID: cfg.GoogleClientID, GoogleClientSecret: cfg.GoogleClientSecret,
+		AppleClientID: cfg.AppleClientID, AppleTeamID: cfg.AppleTeamID, AppleKeyID: cfg.AppleKeyID, AppleKey: cfg.AppleKey,
 		SessionKey: []byte(cfg.SessionKey), DevLogin: cfg.DevLogin, Multi: true, Users: reg, Mailboxes: reg,
 		SignIns: reg, BoardOf: func(next string) string {
 			return boardOf(next, func(slug string) bool {
@@ -846,7 +847,7 @@ func (h *hub) login(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, next, http.StatusFound)
 		return
 	}
-	h.render(w, r, "login", "Sign in", map[string]any{"Next": next, "GitHub": h.auth.GitHub(), "Google": h.auth.Google(), "TotalSpend": h.publicSpend(r.Context())})
+	h.render(w, r, "login", "Sign in", map[string]any{"Next": next, "GitHub": h.auth.GitHub(), "Google": h.auth.Google(), "Apple": h.auth.Apple(), "AppleHelp": auth.AppleShareHint, "TotalSpend": h.publicSpend(r.Context())})
 }
 
 func (h *hub) signedIn(next http.HandlerFunc) http.HandlerFunc {

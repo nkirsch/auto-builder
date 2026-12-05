@@ -138,14 +138,15 @@ secret "$NAME-ADMIN_TOKEN" "$(openssl rand -hex 32)" # the tenant API, and cmd/h
 secret "$STATS_SECRET" "$(openssl rand -hex 32)" # STATS_TOKEN: shared with bootstrap.sh and the single-board sites
 # Filled in by hand (TENANCY.md manual steps).
 for s in GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET \
-  GH_APP_ID GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY $KEY_SECRET; do
+  APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY GH_APP_ID GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY $KEY_SECRET; do
   secret "$NAME-$s" unset
 done
 # mounts "ENV=SECRET ..." → ENV=SECRET:latest,...
 mounts() { for m in $1; do printf '%s:latest,' "$m"; done | sed 's/,$//'; }
 prefixed() { for s in $1; do printf '%s=%s ' "$s" "$NAME-$s"; done; }
 APP_SECRETS="GH_APP_ID GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY"
-SERVER_MOUNTS="$(prefixed "DATABASE_URL SESSION_KEY TICK_TOKEN ADMIN_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET $APP_SECRETS") STATS_TOKEN=$STATS_SECRET"
+APPLE_SECRETS="APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY"
+SERVER_MOUNTS="$(prefixed "DATABASE_URL SESSION_KEY TICK_TOKEN ADMIN_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET $APPLE_SECRETS $APP_SECRETS") STATS_TOKEN=$STATS_SECRET"
 RUNNER_MOUNTS=$(prefixed "$KEY_SECRET")
 if [ -n "$HOME_HOST" ]; then
   if ! g secrets describe "$NAME-HOME_HOST" >/dev/null 2>&1; then
@@ -263,7 +264,7 @@ fi
 aliases=$(echo $HUB_ALIASES | tr ' ' ,)
 g run services update "$NAME" --region "$HUB_REGION" \
   --update-env-vars "^;^SITES=$SITES;CREATORS_FROM=$CREATORS_FROM;APP_DOMAIN=$DOMAIN;REDIRECT_HOSTS=$aliases${HUBS:+;HUBS=$HUBS}${SPEND_REPORT_TO:+;SPEND_REPORT_TO=$SPEND_REPORT_TO}${SPEND_PUBLIC:+;SPEND_PUBLIC=$SPEND_PUBLIC}${BILLING:+;BILLING=$BILLING}${BILLING_TABLE:+;BILLING_TABLE=$BILLING_TABLE;BILLING_LABEL=$NAME}" \
-  --update-secrets "$(mounts "STATS_TOKEN=$STATS_SECRET $HOME_MOUNT $SPEND_MOUNTS")" >/dev/null
+  --update-secrets "$(mounts "STATS_TOKEN=$STATS_SECRET $(prefixed "$APPLE_SECRETS")$HOME_MOUNT $SPEND_MOUNTS")" >/dev/null
 if [ -n "$BILLING_TABLE" ]; then
   # The hub queries the billing export, which lives in the billing account's project.
   bill_project=${BILLING_TABLE%%.*} rest=${BILLING_TABLE#*.}

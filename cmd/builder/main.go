@@ -45,8 +45,10 @@ type config struct {
 
 	AdminEmail                         string // Google sign-in addresses, paired with ADMIN_LOGIN
 	GoogleClientID, GoogleClientSecret string
-	GitHubLinkOnly                     bool     // GITHUB_SIGN_IN=off: the GitHub app only connects members' accounts
-	RedirectHosts                      []string // old hosts that 308 to BASE_URL's
+	// Sign in with Apple: Services ID, team ID, key ID, .p8 key.
+	AppleClientID, AppleTeamID, AppleKeyID, AppleKey string
+	GitHubLinkOnly                                   bool     // GITHUB_SIGN_IN=off: the GitHub app only connects members' accounts
+	RedirectHosts                                    []string // old hosts that 308 to BASE_URL's
 
 	Tenancy      bool   // TENANCY=on: multi-tenant mode (TENANCY.md)
 	TenantOrg    string // multi mode: GitHub org holding the apps' repos
@@ -118,6 +120,8 @@ func loadConfig() (config, error) {
 	}
 	c.AdminEmail = env("ADMIN_EMAIL", "")
 	c.GoogleClientID, c.GoogleClientSecret = env("GOOGLE_CLIENT_ID", ""), env("GOOGLE_CLIENT_SECRET", "")
+	c.AppleClientID, c.AppleTeamID = env("APPLE_CLIENT_ID", ""), env("APPLE_TEAM_ID", "")
+	c.AppleKeyID, c.AppleKey = env("APPLE_KEY_ID", ""), env("APPLE_PRIVATE_KEY", "")
 	// GITHUB_SIGN_IN=off leaves Google as the only sign-in, once Google is
 	// configured; GitHub then only connects members' accounts.
 	if env("GITHUB_SIGN_IN", "off") == "off" {
@@ -276,6 +280,7 @@ func run() error {
 		BaseURL: cfg.BaseURL, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
 		SessionKey: []byte(cfg.SessionKey), DevLogin: cfg.DevLogin,
 		GoogleClientID: cfg.GoogleClientID, GoogleClientSecret: cfg.GoogleClientSecret,
+		AppleClientID: cfg.AppleClientID, AppleTeamID: cfg.AppleTeamID, AppleKeyID: cfg.AppleKeyID, AppleKey: cfg.AppleKey,
 		GitHubLinkOnly: cfg.GitHubLinkOnly,
 	}, st)
 	if err != nil {

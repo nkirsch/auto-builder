@@ -190,6 +190,9 @@ The tick also walks items in `building`/`merged`:
 - `open`/`building` + `merge_sha` (a follow-up reopened it while merged) +
   that merge live → clear `merge_sha`, bot reply "Shipped in …"; the item's
   status is untouched.
+- `open` + a PR among the 30 most recently closed, merged after the item
+  last changed, whose body says "Closes board item #N" (merged by hand or
+  another agent, outside a run) → `building` with that PR, then on as above.
 
 Besides the tick, the server runs this check in the background on startup
 and when a run finishes, so a merge or deploy shows without waiting a tick.

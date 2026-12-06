@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
+	"strconv"
 
 	"github.com/nkirsch/auto-builder/internal/db"
 	"github.com/nkirsch/auto-builder/internal/github"
@@ -34,6 +36,9 @@ type Shipper struct {
 const UrgentTag = "urgent"
 
 func (s *Shipper) Check(ctx context.Context) error {
+	if err := s.adopt(ctx); err != nil {
+		slog.Warn("adopt merged PRs", "err", err)
+	}
 	items, err := s.Store.Items(ctx, "building", "merged")
 	if err != nil {
 		return err
@@ -52,6 +57,48 @@ func (s *Shipper) Check(ctx context.Context) error {
 	for _, it := range earlier {
 		if err := s.shipEarlier(ctx, it); err != nil {
 			errs = append(errs, fmt.Errorf("item %d: %w", it.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// closesItem finds the "Closes board item #N" a PR's body opens with.
+var closesItem = regexp.MustCompile(`(?i)\bclose[sd]? board item #(\d+)`)
+
+// adoptDepth is how many recently closed PRs adopt looks through.
+const adoptDepth = 30
+
+// adopt links open items to PRs merged outside a run (by hand, or another
+// agent) whose body closes them, so they move to merged and ship like a
+// run's. A PR merged before the item last changed is skipped: that's an
+// earlier merge a follow-up reopened.
+func (s *Shipper) adopt(ctx context.Context) error {
+	open, err := s.Store.Items(ctx, "open")
+	if err != nil || len(open) == 0 {
+		return err
+	}
+	byID := make(map[int]db.Item, len(open))
+	for _, it := range open {
+		byID[it.ID] = it
+	}
+	prs, err := s.GitHub.MergedPRs(ctx, s.Repo, adoptDepth)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, pr := range prs {
+		for _, m := range closesItem.FindAllStringSubmatch(pr.Body, -1) {
+			id, _ := strconv.Atoi(m[1])
+			it, ok := byID[id]
+			if !ok || pr.SHA == it.MergeSHA || pr.MergedAt.Before(it.UpdatedAt) {
+				continue
+			}
+			delete(byID, id)
+			if err := s.Store.SetPR(ctx, id, pr.Number); err != nil {
+				errs = append(errs, fmt.Errorf("item %d: %w", id, err))
+				continue
+			}
+			slog.Info("item adopted a merged PR", "item", id, "pr", pr.Number)
 		}
 	}
 	return errors.Join(errs...)

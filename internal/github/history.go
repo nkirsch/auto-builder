@@ -62,6 +62,7 @@ func (c *Client) CommitTags(ctx context.Context, repo, prefix string) (map[strin
 type MergedPR struct {
 	Number   int
 	Title    string
+	Body     string
 	Author   string
 	URL      string
 	SHA      string // merge commit
@@ -73,6 +74,7 @@ func (c *Client) MergedPRs(ctx context.Context, repo string, n int) ([]MergedPR,
 	var list []struct {
 		Number   int        `json:"number"`
 		Title    string     `json:"title"`
+		Body     string     `json:"body"`
 		HTMLURL  string     `json:"html_url"`
 		MergedAt *time.Time `json:"merged_at"`
 		SHA      string     `json:"merge_commit_sha"`
@@ -87,7 +89,7 @@ func (c *Client) MergedPRs(ctx context.Context, repo string, n int) ([]MergedPR,
 	var out []MergedPR
 	for _, l := range list {
 		if l.MergedAt != nil {
-			out = append(out, MergedPR{Number: l.Number, Title: l.Title, Author: l.User.Login, URL: l.HTMLURL, SHA: l.SHA, MergedAt: *l.MergedAt})
+			out = append(out, MergedPR{Number: l.Number, Title: l.Title, Body: l.Body, Author: l.User.Login, URL: l.HTMLURL, SHA: l.SHA, MergedAt: *l.MergedAt})
 		}
 	}
 	return out, nil

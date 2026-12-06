@@ -2,9 +2,11 @@ package gate
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/nkirsch/auto-builder/internal/github"
 )
@@ -70,5 +72,45 @@ func TestUrgentRelease(t *testing.T) {
 	// Already merged: a later tick doesn't release again.
 	if err := s.Check(ctx); err != nil || releases != 1 {
 		t.Fatalf("second check: releases = %d, %v", releases, err)
+	}
+}
+
+// TestAdoptMergedPR: a PR merged outside a run whose body closes an open
+// item moves it to merged; one merged before the item last changed (an
+// earlier merge a follow-up reopened) doesn't.
+func TestAdoptMergedPR(t *testing.T) {
+	ctx := context.Background()
+	st := testStore(t)
+	later := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	earlier := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/pulls":
+			fmt.Fprintf(w, `[
+				{"number":7,"body":"Closes board item #1.\n\n- stuff","merged_at":%q,"merge_commit_sha":"aaa"},
+				{"number":8,"body":"closes board item #2","merged_at":%q,"merge_commit_sha":"bbb"},
+				{"number":9,"body":"Closes board item #3.","merged_at":null}]`, later, earlier)
+		case "/repos/o/r/pulls/7":
+			w.Write([]byte(`{"number":7,"state":"closed","merged":true,"merge_commit_sha":"aaa"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	adopted, _ := st.CreateItem(ctx, "Game", "", "alice")
+	reopened, _ := st.CreateItem(ctx, "Follow-up", "", "alice")
+	unmerged, _ := st.CreateItem(ctx, "Closed PR", "", "alice")
+
+	s := &Shipper{Store: st, GitHub: github.New(srv.URL, ""), Repo: "o/r"}
+	if err := s.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if it, _ := st.Item(ctx, adopted); it.Status != "merged" || it.PRNumber == nil || *it.PRNumber != 7 || it.MergeSHA != "aaa" {
+		t.Errorf("adopted item: %s pr %v sha %q", it.Status, it.PRNumber, it.MergeSHA)
+	}
+	for _, id := range []int{reopened, unmerged} {
+		if it, _ := st.Item(ctx, id); it.Status != "open" || it.PRNumber != nil {
+			t.Errorf("item %d: %s pr %v, want open", id, it.Status, it.PRNumber)
+		}
 	}
 }

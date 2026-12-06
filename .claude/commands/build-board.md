@@ -95,6 +95,12 @@ Besides the site-specific ones in `.claude/site.md`:
   If `$AGENT_WORKFLOWS` is `off`, your token can't push it at all (GitHub
   rejects the push): do the rest, put the workflow diff in your reply, and
   `set_blocked` asking the admin to push it.
+- Some repos require a person's review on paths `.github/CODEOWNERS` names
+  (here `internal/auth/`, `infra/`, `.github/`). If `gh pr merge` is refused
+  for a missing review once checks pass, leave the PR open, `set_blocked`
+  with "PR #N needs your review: it changes <paths>." and `@mention` the
+  admin; the board marks the item merged when they merge it. Keep such
+  changes out of PRs that don't need them.
 - Never create tags or releases, and never call the cloud metadata server.
 - Never push to the default branch directly, never force-push, never merge
   without green CI, never disable or weaken tests or checks.

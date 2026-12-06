@@ -956,6 +956,22 @@ func (s *Store) SetRunTokenHash(ctx context.Context, id int, hash []byte) error 
 	return s.execOne(ctx, `UPDATE runs SET token_hash = $2 WHERE id = $1`, id, hash)
 }
 
+// SetRunAgentTokenHash stores the SHA-256 of the token a run's agent holds.
+func (s *Store) SetRunAgentTokenHash(ctx context.Context, id int, hash []byte) error {
+	return s.execOne(ctx, `UPDATE runs SET agent_token_hash = $2 WHERE id = $1`, id, hash)
+}
+
+// RunByAgentTokenHash is RunByTokenHash for the agent's token.
+func (s *Store) RunByAgentTokenHash(ctx context.Context, hash []byte) (int, error) {
+	var id int
+	err := s.Pool.QueryRow(ctx, `SELECT id FROM runs WHERE agent_token_hash = $1 AND status IN ('requested', 'running')`,
+		hash).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return id, err
+}
+
 // RunByTokenHash resolves a runner token's hash to its run while the run is
 // requested or running; ErrNotFound otherwise, so a token dies with its run.
 func (s *Store) RunByTokenHash(ctx context.Context, hash []byte) (int, error) {

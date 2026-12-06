@@ -42,7 +42,7 @@ func TestMultiSignIn(t *testing.T) {
 		if strings.Contains(path, "google") {
 			h = a.handleGoogleCallback
 		}
-		w := callback(h, path)
+		w := callback(a, h, path)
 		var got *http.Cookie
 		for _, c := range w.Result().Cookies() {
 			if c.Name == hostCookie {
@@ -65,7 +65,7 @@ func TestMultiSignIn(t *testing.T) {
 	w := httptest.NewRecorder()
 	ta.handleGoogle(w, httptest.NewRequest(http.MethodGet, "/auth/google?next=/items/3", nil))
 	c := w.Result().Cookies()[0]
-	if c.Name != stateCookie || c.Path != "/auth" || !strings.HasSuffix(c.Value, "|/alpha/items/3") {
+	if c.Name != hostState || c.Path != "/" || !strings.HasSuffix(c.Value, "|/alpha/items/3") {
 		t.Errorf("state cookie %+v", c)
 	}
 	if !strings.Contains(w.Header().Get("Location"), "redirect_uri=https%3A%2F%2Fhub.example%2Fauth%2Fgoogle%2Fcallback") {

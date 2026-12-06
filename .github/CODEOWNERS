@@ -1,0 +1,6 @@
+# Changes here need a person's review before they merge (branch protection on
+# upstream, infra/bootstrap.sh): the agent merges its own PRs, and upstream's
+# master reaches every hub. This file is under /.github/, so it covers itself.
+/internal/auth/ @nkirsch
+/infra/ @nkirsch
+/.github/ @nkirsch

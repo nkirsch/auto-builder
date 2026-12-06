@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	autobuilder "github.com/nkirsch/auto-builder"
 	"github.com/nkirsch/auto-builder/internal/db"
 )
 
@@ -27,15 +28,28 @@ func (r *Registry) IssueRunToken(ctx context.Context, slug string, runID int) (s
 		return "", err
 	}
 	token := hex.EncodeToString(b)
-	_, err := r.Control.Exec(ctx, `INSERT INTO run_tokens (hash, tenant, run_id, expires_at) VALUES ($1, $2, $3, $4)`,
-		hashToken(token), slug, runID, time.Now().Add(RunTokenTTL))
+	// The agent's token is derived from the runner's and stored beside it.
+	_, err := r.Control.Exec(ctx, `INSERT INTO run_tokens (hash, tenant, run_id, expires_at, agent)
+		VALUES ($1, $3, $4, $5, false), ($2, $3, $4, $5, true)`,
+		hashToken(token), hashToken(autobuilder.AgentToken(token)), slug, runID, time.Now().Add(RunTokenTTL))
 	return token, err
 }
 
-// RunToken resolves an unexpired token to its tenant and run, or db.ErrNotFound.
+// RunToken resolves an unexpired runner token to its tenant and run, or
+// db.ErrNotFound; the agent's token isn't one.
 func (r *Registry) RunToken(ctx context.Context, token string) (slug string, runID int, err error) {
-	err = r.Control.QueryRow(ctx, `SELECT tenant, run_id FROM run_tokens WHERE hash = $1 AND expires_at > now()`,
-		hashToken(token)).Scan(&slug, &runID)
+	return r.runToken(ctx, token, false)
+}
+
+// AgentToken is RunToken for /mcp and attachments, which take the agent's
+// token as well as the runner's.
+func (r *Registry) AgentToken(ctx context.Context, token string) (slug string, runID int, err error) {
+	return r.runToken(ctx, token, true)
+}
+
+func (r *Registry) runToken(ctx context.Context, token string, agentOK bool) (slug string, runID int, err error) {
+	err = r.Control.QueryRow(ctx, `SELECT tenant, run_id FROM run_tokens WHERE hash = $1 AND expires_at > now() AND ($2 OR NOT agent)`,
+		hashToken(token), agentOK).Scan(&slug, &runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = db.ErrNotFound
 	}
@@ -51,6 +65,6 @@ func (r *Registry) RevokeRunToken(ctx context.Context, slug string, runID int) e
 // ActiveRuns counts runs holding an unexpired token, across all tenants.
 func (r *Registry) ActiveRuns(ctx context.Context) (int, error) {
 	var n int
-	err := r.Control.QueryRow(ctx, `SELECT count(*) FROM run_tokens WHERE expires_at > now()`).Scan(&n)
+	err := r.Control.QueryRow(ctx, `SELECT count(*) FROM run_tokens WHERE expires_at > now() AND NOT agent`).Scan(&n)
 	return n, err
 }

@@ -179,13 +179,26 @@ func TestHubTenants(t *testing.T) {
 	check(w, 403, "", "cross-origin")
 }
 
-// fakeJob records the env each runner launch gets.
+// fakeJob records the env each runner launch gets. With queue set it's the
+// provision job: started with no env, it takes its work from the queue and
+// records that instead; a start with env overrides fails the test's checks.
 type fakeJob struct {
 	launches  []map[string]string
 	cancelled []string
+	queue     *tenant.Registry
 }
 
-func (f *fakeJob) LaunchEnv(_ context.Context, env map[string]string) (string, error) {
+func (f *fakeJob) LaunchEnv(ctx context.Context, env map[string]string) (string, error) {
+	if f.queue != nil {
+		if len(env) != 0 {
+			return "", errors.New("provision job started with env overrides")
+		}
+		slug, action, err := f.queue.ClaimProvision(ctx)
+		if err != nil {
+			return "", err
+		}
+		env = map[string]string{"TENANT": slug, "ACTION": action}
+	}
 	f.launches = append(f.launches, env)
 	return "exec-" + env["RUN_ID"], nil
 }
@@ -213,6 +226,7 @@ func TestHubRuns(t *testing.T) {
 	h := testHub(t)
 	job, prov := &fakeJob{}, &fakeJob{}
 	h.launcher, h.provisioner = job, prov
+	prov.queue = h.reg
 	srv := h.routes()
 	for _, slug := range []string{"alpha", "beta"} {
 		if w := do(h, srv, "nkirsch", "POST", "/new", url.Values{"slug": {slug}}); w.Code != 303 {
@@ -365,6 +379,7 @@ func TestHubSecuring(t *testing.T) {
 	h := testHub(t)
 	job, prov := &fakeJob{}, &fakeJob{}
 	h.launcher, h.provisioner = job, prov
+	prov.queue = h.reg
 	var up atomic.Bool
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !up.Load() { // no certificate yet: the connection fails
@@ -523,6 +538,7 @@ func TestHubExisting(t *testing.T) {
 	h := testHub(t)
 	prov := &fakeJob{}
 	h.provisioner = prov
+	prov.queue = h.reg
 	srv := h.routes()
 
 	// An existing repo is ready at once and never provisioned.
@@ -586,6 +602,7 @@ func TestHubWithoutProvisioner(t *testing.T) {
 	h.cfg.ProvisionJob = ""
 	prov := &fakeJob{}
 	h.provisioner = prov
+	prov.queue = h.reg
 	srv := h.routes()
 	if w := do(h, srv, "nkirsch", "GET", "/new", nil); strings.Contains(w.Body.String(), `name="existing"`) ||
 		!strings.Contains(w.Body.String(), "doesn't provision") {
@@ -653,6 +670,7 @@ func TestHubCreators(t *testing.T) {
 	// A creator can't name the repo or bring an existing one.
 	prov := &fakeJob{}
 	h.provisioner = prov
+	prov.queue = h.reg
 	var sent, links []string
 	h.sendOnce = func(_ context.Context, _, title, message, link string) {
 		sent, links = append(sent, title+": "+message), append(links, link)
@@ -868,7 +886,7 @@ func TestHubCreateForOwner(t *testing.T) {
 func TestHubSpendLimits(t *testing.T) {
 	ctx := context.Background()
 	h := testHub(t)
-	h.launcher, h.provisioner = &fakeJob{}, &fakeJob{}
+	h.launcher, h.provisioner = &fakeJob{}, &fakeJob{queue: h.reg}
 	srv := h.routes()
 	if w := do(h, srv, "nkirsch", "POST", "/new", url.Values{"slug": {"alpha"}}); w.Code != 303 {
 		t.Fatalf("create: %d", w.Code)

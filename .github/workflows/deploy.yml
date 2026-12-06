@@ -135,7 +135,8 @@ jobs:
       # it to the server as VERSION, so board, site footer, tag and signal agree.
       - id: version
         run: |
-          tags=$(git ls-remote --tags origin 'v*' 2>/dev/null | sed 's/\^{}$//' || true)
+          # Only vN.N.N[-N] names count: a tag is anyone-with-push's text, and the version reaches a shell below.
+          tags=$(git ls-remote --tags origin 'v*' 2>/dev/null | sed 's/\^{}$//' | grep -E 'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' || true)
           v=$(awk -v s="$GITHUB_SHA" '$1==s {sub("refs/tags/", "", $2); print $2}' <<<"$tags" | sort -V | tail -1)
           if [ -z "$v" ]; then
             d=$(TZ=America/Los_Angeles date +%y.%-m.%-d)
@@ -165,10 +166,13 @@ jobs:
         with:
           skip_install: true
       - name: deploy server
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          APP_VARS: ${{ steps.env.outputs.vars }}
         run: >
           gcloud run deploy ${{ vars.SERVICE }} --project ${{ vars.GCP_PROJECT }} --region ${{ vars.HUB_REGION || vars.GCP_REGION }}
           --image ${{ vars.IMAGE }}/server:${{ github.sha }}
-          --update-env-vars GIT_SHA=${{ github.sha }},VERSION=${{ steps.version.outputs.version }},${{ steps.env.outputs.vars }} --quiet
+          --update-env-vars "GIT_SHA=$GITHUB_SHA,VERSION=$VERSION,$APP_VARS" --quiet
       - name: update runner job
         run: >
           gcloud run jobs update ${{ vars.JOB }} --project ${{ vars.GCP_PROJECT }} --region ${{ vars.GCP_REGION }}

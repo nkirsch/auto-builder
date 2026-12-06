@@ -8,6 +8,7 @@ Makefile merge=ours
 config.toml merge=ours
 layouts/** merge=ours
 infra/bootstrap.sh merge=ours
+.github/CODEOWNERS merge=ours
 web/templates/brand.html merge=ours
 web/static/brand.css merge=ours
 web/static/favicon.ico merge=ours

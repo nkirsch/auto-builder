@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"strconv"
 
+	autobuilder "github.com/nkirsch/auto-builder"
 	"github.com/nkirsch/auto-builder/internal/db"
 )
 
@@ -18,7 +19,8 @@ func HashRunToken(token string) []byte {
 
 // TokenLauncher gives each run its own RUN_TOKEN (only its hash is stored),
 // valid while the run is requested or running, so the agent never holds a
-// credential that outlives its run.
+// credential that outlives its run. The agent gets a token derived from it
+// (autobuilder.AgentToken) that the runner API refuses.
 type TokenLauncher struct {
 	Store *db.Store
 	Env   EnvLauncher
@@ -31,6 +33,10 @@ func (l TokenLauncher) Launch(ctx context.Context, runID int) (string, error) {
 	}
 	token := hex.EncodeToString(b)
 	if err := l.Store.SetRunTokenHash(ctx, runID, HashRunToken(token)); err != nil {
+		return "", err
+	}
+	// The runner hands the agent this derived token, never its own.
+	if err := l.Store.SetRunAgentTokenHash(ctx, runID, HashRunToken(autobuilder.AgentToken(token))); err != nil {
 		return "", err
 	}
 	return l.Env.LaunchEnv(ctx, map[string]string{"RUN_ID": strconv.Itoa(runID), "RUN_TOKEN": token})

@@ -22,7 +22,8 @@ func (s *server) runnerRoutes(mux *http.ServeMux, mcp http.Handler) {
 }
 
 // runner admits a bearer RUN_TOKEN while its run is requested or running;
-// with ownRun, only for that run's endpoints.
+// with ownRun, the runner API: only that run's endpoints, and not the
+// agent's token, which is good for /mcp and attachments alone.
 func (s *server) runner(ownRun bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -31,6 +32,9 @@ func (s *server) runner(ownRun bool, next http.Handler) http.Handler {
 			return
 		}
 		id, err := s.store.RunByTokenHash(r.Context(), gate.HashRunToken(token))
+		if errors.Is(err, db.ErrNotFound) && !ownRun {
+			id, err = s.store.RunByAgentTokenHash(r.Context(), gate.HashRunToken(token))
+		}
 		if errors.Is(err, db.ErrNotFound) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

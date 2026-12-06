@@ -196,7 +196,7 @@ act_as() { # who whom
   retry g iam service-accounts add-iam-policy-binding "$(sa $2)" \
     --member "serviceAccount:$(sa $1)" --role roles/iam.serviceAccountUser >/dev/null
 }
-# The hub: its database and secrets, its bucket, starting both jobs,
+# The hub: its database and secrets, its bucket, starting both jobs (never changing them),
 # reading the apps' services to mark merges shipped, and their request logs
 # (each app's <slug>-requests view) for boards' /logs.
 sql_client server
@@ -210,7 +210,9 @@ secret_access server "$SERVER_MOUNTS"
 retry gcloud storage buckets add-iam-policy-binding "gs://$PROJECT-$NAME" \
   --member "serviceAccount:$(sa server)" --role roles/storage.objectUser >/dev/null
 act_as server runner
-act_as server provisioner
+# Starting the provision job needs no actAs; the hub must not be able to run anything as the provisioner.
+g iam service-accounts remove-iam-policy-binding "$(sa provisioner)" \
+  --member "serviceAccount:$(sa server)" --role roles/iam.serviceAccountUser >/dev/null 2>&1 || true
 # The runner runs the agent on untrusted text: only the Anthropic key.
 secret_access runner "$RUNNER_MOUNTS"
 # The provisioner creates each app's resources; the internet-facing hub never
@@ -306,12 +308,21 @@ fi
 # Billing attributes the runner's cost by this label and each app's by $NAME=<slug>.
 g run jobs update "$NAME-runner" --region "$REGION" --update-labels "$NAME=_runner" >/dev/null
 g run jobs update "$NAME-provision" --region "$REGION" --update-env-vars "BILLING_LABEL=$NAME" >/dev/null
+job_role() { # job account role
+  retry g run jobs add-iam-policy-binding "$NAME-$1" --region "$REGION" \
+    --member "serviceAccount:$(sa $2)" --role "$3" >/dev/null
+}
+# The hub starts the runner with env overrides (RUN_ID, RUN_TOKEN, TENANT) and
+# cancels its executions. It only starts the provision job, which reads its
+# work from the control database: no overrides, so the hub can't point the
+# provisioner's roles at anything. It can update neither job.
+job_role runner server roles/run.jobsExecutorWithOverrides
+job_role provision server roles/run.invoker
 for j in runner provision; do
-  # The hub starts both with env overrides; deploys update their images.
-  retry g run jobs add-iam-policy-binding "$NAME-$j" --region "$REGION" \
-    --member "serviceAccount:$(sa server)" --role roles/run.developer >/dev/null
-  retry g run jobs add-iam-policy-binding "$NAME-$j" --region "$REGION" \
-    --member "serviceAccount:$(sa deployer)" --role roles/run.developer >/dev/null
+  g run jobs remove-iam-policy-binding "$NAME-$j" --region "$REGION" \
+    --member "serviceAccount:$(sa server)" --role roles/run.developer >/dev/null 2>&1 || true
+  # Deploys update their images.
+  job_role "$j" deployer roles/run.developer
 done
 
 log "scheduler tick"

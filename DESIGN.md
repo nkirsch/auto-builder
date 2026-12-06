@@ -18,7 +18,7 @@ steps are the manual ones below.
 | Language | Go (server, runner, MCP server). Server-rendered `html/template`, plain forms (POST-redirect-GET), no Node build. Mobile-friendly CSS. |
 | Scope | Builds only itself. |
 | Users | Admin (`nkirsch`) + allowlisted GitHub logins. Members file asks and reply; only admins approve, manage members, and press Run now. |
-| Auth | GitHub sign-in via a GitHub OAuth App (`GITHUB_CLIENT_ID`; a private GitHub App's credentials 404 for outsiders) and/or Google sign-in (OpenID, `GOOGLE_CLIENT_ID`) and/or Sign in with Apple (`APPLE_CLIENT_ID`; its callback is a form POST, so its state cookie is `SameSite=None`), implemented in the app (no proxy sidecar). Members are keyed by login; Google and Apple find the member whose `email` matches the verified address and sign them in as that login; Apple's private relay addresses are refused, and the login page tells people to choose Share My Email. A member with an email signs in with Google only (their login may be a made-up handle someone else owns on GitHub) unless an admin marks them "GitHub too" (`members.github`: the login is their own GitHub account), and then with either. Admins edit a member's email in place on /admin (lower-cased); clearing it leaves them GitHub-only. GitHub is offered when configured or when Google isn't. With `GITHUB_SIGN_IN=off` the GitHub OAuth App only connects accounts: a Google member's menu offers "Connect GitHub", whose GitHub sign-in records the verified login as `members.github_login` (unique per board; connecting moves it from anyone who had it; in multi mode it applies on every live board the person is on). Issue sync maps a GitHub author to the member who connected that account, else to a member whose login is their GitHub account (no email, or "GitHub too"), never to a made-up handle; an auto-approving admin's issue from their connected account starts approved. `ADMIN_LOGIN` may list several admins (comma-separated); `ADMIN_EMAIL` seeds their emails, paired by position. Session = HMAC-signed cookie (`login|expiry`), `SameSite=Lax` + Origin check on POST. Non-members get a 403 naming their login or email. Every sign-in attempt (provider, identity, result: ok, not a member, Google only, unverified email, hidden email, exchange/profile failed, state mismatch, expired; IP and user agent) goes in `signins`, the board's or, on the hub, `control.signins` with the tenant's slug: the hub's callbacks record failures, and a board records whether a session signed in in the last 2 minutes is a member (once per 10 minutes). Admins see them at `/admin/signins` (30 days: this board's, plus failures anywhere under a member's login or email; `?who=<login>` for one member); `/admin` flags each member who has never signed in but failed to in the last 7 days since being added (usually the wrong address or provider) with their latest failure and a link to their attempts, in-app only; the tick prunes them after 90 days. `DEV_LOGIN` bypass only when `BASE_URL` is localhost. |
+| Auth | GitHub sign-in via a GitHub OAuth App (`GITHUB_CLIENT_ID`; a private GitHub App's credentials 404 for outsiders) and/or Google sign-in (OpenID, `GOOGLE_CLIENT_ID`) and/or Sign in with Apple (`APPLE_CLIENT_ID`; its callback is a form POST, so its state cookie is `SameSite=None`), implemented in the app (no proxy sidecar). Members are keyed by login; Google and Apple find the member whose `email` matches the verified address and sign them in as that login; Apple's private relay addresses are refused, and the login page tells people to choose Share My Email. A member with an email signs in with Google only (their login may be a made-up handle someone else owns on GitHub) unless an admin marks them "GitHub too" (`members.github`: the login is their own GitHub account), and then with either. Admins edit a member's email in place on /admin (lower-cased); clearing it leaves them GitHub-only. GitHub is offered when configured or when Google isn't. With `GITHUB_SIGN_IN=off` the GitHub OAuth App only connects accounts: a Google member's menu offers "Connect GitHub", whose GitHub sign-in records the verified login as `members.github_login` (unique per board; connecting moves it from anyone who had it; in multi mode it applies on every live board the person is on). Issue sync maps a GitHub author to the member who connected that account, else to a member whose login is their GitHub account (no email, or "GitHub too"), never to a made-up handle; an auto-approving admin's issue from their connected account starts approved. `ADMIN_LOGIN` may list several admins (comma-separated); `ADMIN_EMAIL` seeds their emails, paired by position. Session = HMAC-signed cookie (`login|expiry`), `SameSite=Lax` + Origin check on POST. The sign-in state cookie is `__Host-oauth_state` over https (host-only, so a sibling subdomain can't plant one) and signed; a "Connect GitHub" state is signed for the session that started it, so nobody else's callback can connect an account to it. Board pages send `frame-ancestors 'none'` (a framed Approve could be clicked through unseen) and, over https, HSTS. Non-members get a 403 naming their login or email. Every sign-in attempt (provider, identity, result: ok, not a member, Google only, unverified email, hidden email, exchange/profile failed, state mismatch, expired; IP and user agent) goes in `signins`, the board's or, on the hub, `control.signins` with the tenant's slug: the hub's callbacks record failures, and a board records whether a session signed in in the last 2 minutes is a member (once per 10 minutes). Admins see them at `/admin/signins` (30 days: this board's, plus failures anywhere under a member's login or email; `?who=<login>` for one member); `/admin` flags each member who has never signed in but failed to in the last 7 days since being added (usually the wrong address or provider) with their latest failure and a link to their attempts, in-app only; the tick prunes them after 90 days. `DEV_LOGIN` bypass only when `BASE_URL` is localhost. |
 | Hosting | GCP, new personal project, region `us-central1` (domain mappings supported). |
 | Host | `builder.extreme.org` — CNAME to `ghs.googlehosted.com` in Cloud DNS zone `extreme-org`, Cloud Run domain mapping. |
 | Sub-path | A `BASE_URL` with a path (e.g. `https://site.example/iterate`) mounts the board there: templates prefix links with `{{base}}`, root-relative redirects get the prefix, cookies are scoped to it. With `SITE_DIR` the server also serves that static site at every other path (`SITE_VERSION` in its `.html` replaced by the release name) and redirects other hosts to `BASE_URL`'s; without it, no host redirect (the board sits behind a proxy). `REDIRECT_HOSTS` (comma-separated) 308s those hosts to `BASE_URL`'s with path and query kept, `/health` excepted, for moving a board to a new domain. Public `GET /version` returns `{"version": …}` for a site footer. |
@@ -168,8 +168,8 @@ also wakes the agent.
 
 Launch = insert `runs` row, then Cloud Run Admin API
 `POST .../jobs/{job}:run` with an env override `RUN_ID`. `LAUNCHER=none` logs
-instead (local dev). Server SA needs `roles/run.developer` on the job
-(`run.jobs.runWithOverrides`).
+instead (local dev). Server SA needs `roles/run.jobsExecutorWithOverrides`
+on the job (`run.jobs.runWithOverrides`, cancelling executions; not updating it).
 
 ## Shipping (deterministic, no agent)
 
@@ -306,7 +306,13 @@ syncs issues (the App needs Issues read & write):
    env override; the server stores only its SHA-256 in `runs.token_hash`).
    It authenticates the runner API, `/mcp` and attachments while the run is
    `requested` or `running`, and only for that run's own endpoints, so a
-   leaked token dies with its run.
+   leaked token dies with its run. The agent never gets it: the runner hands
+   it a token derived from it (HMAC, one way; `runs.agent_token_hash`) that
+   works for `/mcp` and attachments only, so the agent can't claim, finish
+   or report a cost for its run. The runner drops `RUN_TOKEN` from the
+   environment it passes on and makes itself undumpable
+   (`PR_SET_DUMPABLE`), since the agent runs as the same user and could
+   otherwise read it from `/proc`.
 1. `POST /api/runner/runs/{RUN_ID}/claim` (bearer `RUN_TOKEN`) → `running`; the
    server records its own `GIT_SHA` and version name on the run, shown on
    `/runs` as the run's release (the runner job deploys with the server).
@@ -329,7 +335,7 @@ syncs issues (the App needs Issues read & write):
    environment it passes on.
 3. Fresh `git clone` of `master`; commits authored as the App's bot user.
 4. `claude -p "/build-board" --dangerously-skip-permissions --mcp-config <file>`
-   with the board MCP server at `BASE_URL/mcp` (bearer `RUN_TOKEN`) and
+   with the board MCP server at `BASE_URL/mcp` (bearer the agent's token, also its `$RUN_TOKEN`) and
    `GH_TOKEN` for `gh`. Non-root user (the flag refuses root). 55 min timeout.
    The runner posts `POST /api/runner/runs/{id}/stage` with `agent` before
    this step and `report` after it (best effort, display only; stored in
@@ -344,7 +350,7 @@ Job timeout 60 min, max retries 0.
 
 In multi-tenant mode `/mcp` also serves people, signed in with OAuth, with their own tools: see `TENANCY.md`.
 
-## MCP tools (agent-facing, bearer `RUN_TOKEN`)
+## MCP tools (agent-facing, bearer the agent's token)
 
 | Tool | Does |
 |---|---|
@@ -383,8 +389,14 @@ In multi-tenant mode `/mcp` also serves people, signed in with OAuth, with their
 What the agent can still do on a prompt injection (an approved item, or a
 member reply on one), beyond what the prompt forbids:
 - Merge code it wrote once CI is green (the Autonomy decision); the merge
-  deploys. Server-side gates on paths like `internal/auth/` or `infra/`
-  would need required reviews (CODEOWNERS) and aren't set up.
+  deploys. On upstream, `.github/CODEOWNERS` plus branch protection
+  (`infra/bootstrap.sh`) require a code owner's review for `internal/auth/`,
+  `infra/` and `.github/`; the agent blocks the item and asks. Forks don't
+  get the file (`merge=ours`), and private repos on a free plan have no
+  branch protection at all.
+- Report no cost by killing its own Claude Code process (the run then has
+  none), and write into the run log through that process's output. It can
+  no longer finish the run or set its cost directly.
 - Reach the internet without limit (no egress filter on the job) and the
   metadata server, which mints `builder-runner` tokens: under WIF those
   reach nothing but Claude.
@@ -414,17 +426,19 @@ instance + db + user; bucket; service accounts `builder-server`,
 `builder.extreme.org`.
 
 IAM is least privilege, granted on the resource where possible:
-`builder-server` gets `cloudsql.client`, `run.developer` on the job, and
+`builder-server` gets `cloudsql.client`, `run.jobsExecutorWithOverrides` on the job, and
 `secretAccessor` on its own secrets only; `builder-runner` (it runs the agent
 on untrusted text) gets `secretAccessor` on `ANTHROPIC_API_KEY` (none under
 Workload Identity Federation) and nothing else (not the `GH_APP_*` secrets
 or the retired shared `RUNNER_TOKEN`, which re-running bootstrap unmounts
 from the job and revokes);
-`builder-deployer` gets `run.developer` and `artifactregistry.writer` on the
-repo. The WIF provider only accepts tokens for `refs/heads/master` (plus
+`builder-deployer` gets `run.developer` on the service and the job (not the
+project) and `artifactregistry.writer` on the repo. The WIF provider only accepts tokens for `refs/heads/master` (plus
 `refs/tags/v*` when `DEPLOY_ON=release`), so a workflow on a branch can't
 reach GCP; `deploy.yml` refuses a release or dispatch whose commit isn't on
-`master`, and its Actions are pinned by commit SHA. Re-running bootstrap removes older,
+`master`, takes a commit's version only from tags named `vN.N.N[-N]` (a tag
+name is the agent's to choose, and reached a shell), and its Actions are
+pinned by commit SHA. Re-running bootstrap removes older,
 broader grants.
 
 ## Manual steps (browser / personal credentials)
@@ -460,8 +474,10 @@ broader grants.
    (private relay) address is refused with how to share the real one.
 4. Load secrets with `gcloud secrets versions add`; a new Cloud Run revision
    is needed for running instances to read new `:latest` versions.
-5. Repo settings (auto-merge, `master` protection requiring `test`, deploy
-   variables) are applied by `infra/bootstrap.sh`.
+5. Repo settings (auto-merge, `master` protection requiring `test` and, on
+   upstream, a code owner's review for `.github/CODEOWNERS` paths; deploy
+   variables) are applied by `infra/bootstrap.sh`. An admin's own PR to
+   those paths merges with `gh pr merge --admin`.
 
 ## Build order
 

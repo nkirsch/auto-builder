@@ -26,7 +26,7 @@ import (
 func TestHubOverview(t *testing.T) {
 	ctx := context.Background()
 	h := testHub(t)
-	h.launcher, h.provisioner = &fakeJob{}, &fakeJob{}
+	h.launcher, h.provisioner = &fakeJob{}, &fakeJob{queue: h.reg}
 	h.cfg.StatsToken = "tok"
 	srv := h.routes()
 	if w := do(h, srv, "nkirsch", "POST", "/new", url.Values{"slug": {"alpha"}, "name": {"Alpha"}}); w.Code != 303 {

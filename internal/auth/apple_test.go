@@ -86,7 +86,7 @@ func applePost(a *Auth, form url.Values) *httptest.ResponseRecorder {
 	form.Set("code", "c")
 	r := httptest.NewRequest(http.MethodPost, "/auth/apple/callback", strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	r.AddCookie(&http.Cookie{Name: stateCookie, Value: "abc|/items/1"})
+	r.AddCookie(stateFor(a, "", "abc|/items/1"))
 	w := httptest.NewRecorder()
 	a.handleAppleCallback(w, r)
 	return w
@@ -143,7 +143,7 @@ func TestAppleStart(t *testing.T) {
 	w := httptest.NewRecorder()
 	a.handleApple(w, httptest.NewRequest(http.MethodGet, "/auth/apple?next=/items/3", nil))
 	c := w.Result().Cookies()[0]
-	if c.Name != stateCookie || c.SameSite != http.SameSiteNoneMode || !c.Secure {
+	if c.Name != hostState || c.SameSite != http.SameSiteNoneMode || !c.Secure {
 		t.Errorf("state cookie %+v", c)
 	}
 	loc := w.Header().Get("Location")

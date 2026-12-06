@@ -70,7 +70,8 @@ func TestGitHubToken(t *testing.T) {
 
 func TestChildEnvDropsAppSecrets(t *testing.T) {
 	got := childEnv([]string{"PATH=/bin", "GH_APP_PRIVATE_KEY=k", "GH_APP_ID=1", "RUNNER_TOKEN=rt", "RUN_TOKEN=run"})
-	if !slices.Equal(got, []string{"PATH=/bin", "RUN_TOKEN=run"}) {
+	// RUN_TOKEN is the runner's own; the agent gets a derived one.
+	if !slices.Equal(got, []string{"PATH=/bin"}) {
 		t.Fatalf("got %v", got)
 	}
 }

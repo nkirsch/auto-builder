@@ -74,6 +74,8 @@ func TestCreate(t *testing.T) {
 		Pool: "extreme", Provider: "github", Template: "extreme-dot-org/extreme-template",
 		GitHub: github.New(srv.URL, "t"), Shell: sh, Label: "extreme",
 		Token: func(context.Context) (string, error) { return "sekrit", nil }}
+	var created bool
+	p.RepoCreated = func(context.Context) error { created = true; return nil }
 	var reports []string
 	p.Report = func(_ context.Context, step, state, errText string) {
 		reports = append(reports, step+" "+state+errText)
@@ -123,8 +125,13 @@ func TestCreate(t *testing.T) {
 		t.Errorf("vars %v", vars)
 	}
 
+	if !created {
+		t.Error("the new repo wasn't recorded as the provisioner's")
+	}
+
 	// A sync finds everything in place: no creates and no second template copy.
 	sh.cmds, sh.exists, sh.cname, sh.label = nil, true, "ghs.googlehosted.com.", "alpha"
+	tn.RepoCreated = true
 	if err := p.Create(ctx, tn); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +164,7 @@ func TestDelete(t *testing.T) {
 	sh := &goneShell{}
 	p := &Provisioner{Project: "proj", Region: "us-central1", Domain: "extreme.org", Zone: "extreme-org",
 		GitHub: github.New(srv.URL, "t"), Shell: sh}
-	if err := p.Delete(context.Background(), tenant.Tenant{Slug: "alpha", Repo: "extreme-dot-org/alpha"}); err != nil {
+	if err := p.Delete(context.Background(), tenant.Tenant{Slug: "alpha", Repo: "extreme-dot-org/alpha", RepoCreated: true}); err != nil {
 		t.Fatal(err)
 	}
 	all := strings.Join(sh.cmds, "\n")
@@ -181,7 +188,7 @@ func TestDeleteAlreadyGone(t *testing.T) {
 	sh := &goneShell{noAccounts: true}
 	p := &Provisioner{Project: "proj", Region: "us-central1", Domain: "extreme.org", Zone: "extreme-org",
 		GitHub: github.New(srv.URL, "t"), Shell: sh}
-	if err := p.Delete(context.Background(), tenant.Tenant{Slug: "alpha", Repo: "extreme-dot-org/alpha"}); err != nil {
+	if err := p.Delete(context.Background(), tenant.Tenant{Slug: "alpha", Repo: "extreme-dot-org/alpha", RepoCreated: true}); err != nil {
 		t.Fatal(err)
 	}
 	if all := strings.Join(sh.cmds, "\n"); strings.Contains(all, "service-accounts delete") {
@@ -221,7 +228,7 @@ func TestCreateReportsFailure(t *testing.T) {
 	p := &Provisioner{Project: "proj", Region: "us-central1", Domain: "extreme.org", Zone: "extreme-org",
 		GitHub: github.New(srv.URL, "t"), Shell: sh,
 		Report: func(_ context.Context, step, state, errText string) { reports[step] = state + " " + errText }}
-	if err := p.Create(context.Background(), tenant.Tenant{Slug: "alpha", Repo: "extreme-dot-org/alpha"}); err == nil {
+	if err := p.Create(context.Background(), tenant.Tenant{Slug: "alpha", Repo: "extreme-dot-org/alpha", RepoCreated: true}); err == nil {
 		t.Fatal("no error")
 	}
 	if got := reports["Domain mapping"]; !strings.HasPrefix(got, "failed beta run: ") || !strings.Contains(got, "not verified") {
@@ -243,4 +250,37 @@ func (f *failShell) Run(ctx context.Context, env []string, args ...string) (stri
 		return "", errors.New("domain not verified")
 	}
 	return f.fakeShell.Run(ctx, env, args...)
+}
+
+// A repo that already has code is never adopted: its board would build, and
+// its deployer deploy from, a repo that isn't the app's (the template, say).
+func TestCreateRefusesExistingRepo(t *testing.T) {
+	var wrote bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			wrote = true
+		}
+		w.Write([]byte(`[{}]`)) // the repo exists and has commits
+	}))
+	defer srv.Close()
+	sh := &fakeShell{}
+	var marked bool
+	p := &Provisioner{Project: "proj", Region: "us-central1", Domain: "extreme.org", Zone: "extreme-org",
+		GitHub: github.New(srv.URL, "t"), Shell: sh,
+		RepoCreated: func(context.Context) error { marked = true; return nil }}
+	tn := tenant.Tenant{Slug: "extreme-template", Repo: "extreme-dot-org/extreme-template"}
+	err := p.Create(context.Background(), tn)
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("err = %v", err)
+	}
+	if marked || wrote || len(sh.cmds) != 0 {
+		t.Errorf("touched it: marked %v, wrote %v, cmds %q", marked, wrote, sh.cmds)
+	}
+	// Deleting the refused app leaves the repo alone.
+	if err := p.Delete(context.Background(), tn); err != nil {
+		t.Fatal(err)
+	}
+	if wrote {
+		t.Error("archived a repo the provisioner didn't make")
+	}
 }

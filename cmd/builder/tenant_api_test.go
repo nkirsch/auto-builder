@@ -13,6 +13,7 @@ func TestTenantAPI(t *testing.T) {
 	h := testHub(t)
 	prov := &fakeJob{}
 	h.provisioner = prov
+	prov.queue = h.reg
 	call := func(token, method, path, body string) (int, map[string]any) {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))

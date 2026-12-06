@@ -57,9 +57,15 @@ func fakeProvider(t *testing.T, user any) *httptest.Server {
 }
 
 // callback runs a provider callback with a matching state cookie.
-func callback(h http.HandlerFunc, path string) *httptest.ResponseRecorder {
+// stateFor is the state cookie start would set for payload; identity is the
+// session linking an account, "" for a sign-in.
+func stateFor(a *Auth, identity, payload string) *http.Cookie {
+	return &http.Cookie{Name: a.stateName(), Value: a.stateSig(identity, payload) + "." + payload}
+}
+
+func callback(a *Auth, h http.HandlerFunc, path string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodGet, path+"?state=abc&code=c", nil)
-	r.AddCookie(&http.Cookie{Name: stateCookie, Value: "abc|/items/1"})
+	r.AddCookie(stateFor(a, "", "abc|/items/1"))
 	w := httptest.NewRecorder()
 	h(w, r)
 	return w
@@ -96,7 +102,7 @@ func TestGoogleSignInByEmail(t *testing.T) {
 			"name": "Juniper", "picture": "https://lh3.googleusercontent.com/a/x=s96-c"})
 		a.google.Endpoint.TokenURL = srv.URL + "/token"
 		a.userinfo = srv.URL + "/userinfo"
-		w := callback(a.handleGoogleCallback, "/auth/google/callback")
+		w := callback(a, a.handleGoogleCallback, "/auth/google/callback")
 		if w.Code != c.code || sessionLogin(a, w) != c.login {
 			t.Errorf("%s verified=%v: %d login %q, want %d %q", c.email, c.verified, w.Code, sessionLogin(a, w), c.code, c.login)
 		}
@@ -125,7 +131,7 @@ func TestGitHubSignInRefusedForEmailMember(t *testing.T) {
 		srv := fakeProvider(t, map[string]string{"login": login})
 		a.oauth.Endpoint.TokenURL = srv.URL + "/token"
 		a.api = srv.URL
-		w := callback(a.handleCallback, "/auth/callback")
+		w := callback(a, a.handleCallback, "/auth/callback")
 		if w.Code != want {
 			t.Errorf("%s: %d, want %d", login, w.Code, want)
 		}
@@ -167,7 +173,7 @@ func TestLinkGitHub(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("GitHub sign-in start: %d", w.Code)
 	}
-	if w := callback(a.handleCallback, "/auth/callback"); w.Code != http.StatusForbidden || sessionLogin(a, w) != "" {
+	if w := callback(a, a.handleCallback, "/auth/callback"); w.Code != http.StatusForbidden || sessionLogin(a, w) != "" {
 		t.Errorf("GitHub sign-in callback: %d", w.Code)
 	}
 
@@ -183,7 +189,7 @@ func TestLinkGitHub(t *testing.T) {
 	a.handleLink(w, r)
 	var state string
 	for _, c := range w.Result().Cookies() {
-		if c.Name == stateCookie {
+		if c.Name == a.stateName() {
 			state = c.Value
 		}
 	}
@@ -192,7 +198,21 @@ func TestLinkGitHub(t *testing.T) {
 	}
 
 	r = httptest.NewRequest(http.MethodGet, "/auth/callback?state=abc&code=c", nil)
-	r.AddCookie(&http.Cookie{Name: stateCookie, Value: "abc|link|/items/1"})
+	// A link started by another session, or planted unsigned, is refused.
+	for _, c := range []*http.Cookie{stateFor(a, "mallory", "abc|link|/items/1"), stateFor(a, "", "abc|link|/items/1"),
+		{Name: a.stateName(), Value: "abc|link|/items/1"}} {
+		r = httptest.NewRequest(http.MethodGet, "/auth/callback?state=abc&code=c", nil)
+		r.AddCookie(c)
+		r.AddCookie(a.SessionCookie("juniper"))
+		w = httptest.NewRecorder()
+		a.handleCallback(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("forged link state %q: %d", c.Value, w.Code)
+		}
+	}
+
+	r = httptest.NewRequest(http.MethodGet, "/auth/callback?state=abc&code=c", nil)
+	r.AddCookie(stateFor(a, "juniper", "abc|link|/items/1"))
 	r.AddCookie(a.SessionCookie("juniper"))
 	w = httptest.NewRecorder()
 	a.handleCallback(w, r)

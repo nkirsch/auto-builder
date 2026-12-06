@@ -1,13 +1,16 @@
 // Command provision is the extreme-provision Cloud Run Job: it creates or
 // syncs one tenant's resources (TENANCY.md) and records the outcome in
-// control.tenants. Deterministic; no agent. The only inputs are TENANT and
-// ACTION; everything else comes from the job's own environment.
+// control.tenants. Deterministic; no agent. Its work comes from the control
+// database's queue (tenant.ClaimProvision), which the hub fills before
+// starting the job; a job with no database only merges upstream. TENANT and
+// ACTION in the job's own environment are for running it by hand.
 package main
 
 import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -15,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nkirsch/auto-builder/internal/db"
 	"github.com/nkirsch/auto-builder/internal/github"
 	"github.com/nkirsch/auto-builder/internal/tenant"
 	"github.com/nkirsch/auto-builder/internal/upstream"
@@ -36,20 +40,37 @@ func main() {
 }
 
 func run() error {
-	slug, action := env("TENANT", ""), env("ACTION", "create")
+	slug, action := env("TENANT", ""), env("ACTION", "")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
+	queued := slug == "" && action == ""
+	if queued && env("DATABASE_URL", "") == "" {
+		action = "upstream" // a job kept only for upstream merges
+	}
 	if action == "upstream" {
 		return mergePlatform(ctx)
-	}
-	if !tenant.WellFormed(slug) || (action == "create" && tenant.ValidSlug(slug) != nil) || (action != "create" && action != "sync" && action != "delete") {
-		return fmt.Errorf("%w: TENANT=<slug> ACTION=create|sync|delete, or ACTION=upstream", errUsage)
 	}
 	reg, err := tenant.Open(ctx, env("DATABASE_URL", ""))
 	if err != nil {
 		return err
 	}
 	defer reg.Close()
+	if queued {
+		if slug, action, err = reg.ClaimProvision(ctx); errors.Is(err, db.ErrNotFound) {
+			slog.Info("nothing queued")
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if action == "upstream" {
+			return mergePlatform(ctx)
+		}
+	} else if action == "" {
+		action = "create"
+	}
+	if !tenant.WellFormed(slug) || (action == "create" && tenant.ValidSlug(slug) != nil) || (action != "create" && action != "sync" && action != "delete") {
+		return fmt.Errorf("%w: TENANT=<slug> ACTION=create|sync|delete, or ACTION=upstream", errUsage)
+	}
 	t, err := reg.Tenant(ctx, slug)
 	if err != nil {
 		return fmt.Errorf("tenant %s: %w", slug, err)
@@ -73,6 +94,7 @@ func run() error {
 			return tok, err
 		},
 		Shell: execShell{}, Label: env("BILLING_LABEL", ""),
+		RepoCreated: func(ctx context.Context) error { return reg.SetRepoCreated(ctx, slug) },
 		Report: func(ctx context.Context, step, state, errText string) {
 			if err := reg.SetStep(ctx, slug, step, state, errText); err != nil {
 				slog.Error("record step", "step", step, "err", err)

@@ -44,6 +44,12 @@ func TestRunnerToken(t *testing.T) {
 	check("good", "POST", "/api/runner/runs/99/claim", http.StatusForbidden)
 	check("good", "POST", "/api/runner/runs/1/claim", http.StatusOK)
 	check("good", "POST", "/mcp", http.StatusOK) // running
+	// The agent's token reaches /mcp, never the runner API.
+	st.SetRunAgentTokenHash(ctx, run, gate.HashRunToken("agent"))
+	check("agent", "POST", "/mcp", http.StatusOK)
+	check("agent", "POST", "/api/runner/runs/1/stage", http.StatusUnauthorized)
+	check("agent", "POST", "/api/runner/runs/1/finish", http.StatusUnauthorized)
 	st.FinishRun(ctx, run, "done", "", "", nil)
 	check("good", "POST", "/mcp", http.StatusUnauthorized)
+	check("agent", "POST", "/mcp", http.StatusUnauthorized)
 }

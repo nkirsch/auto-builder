@@ -53,6 +53,10 @@ func main() {
 		slog.Error("RUN_ID, BASE_URL and RUN_TOKEN are required")
 		os.Exit(2)
 	}
+	// The agent runs as this user: keep it out of this process's RUN_TOKEN.
+	if err := private(); err != nil {
+		slog.Warn("couldn't make the runner undumpable", "err", err)
+	}
 	api := &api{base: cfg.BaseURL, token: cfg.Token, client: &http.Client{Timeout: 2 * time.Minute}}
 
 	ctx := context.Background()
@@ -116,10 +120,13 @@ func build(ctx context.Context, cfg config, api *api, claim claimResp, log io.Wr
 		}
 	}
 
+	// The agent's own token: /mcp and attachments, not the runner API, so it
+	// can't claim, finish or report a cost for its run.
+	agentToken := autobuilder.AgentToken(cfg.Token)
 	mcpConfig := filepath.Join(cfg.WorkDir, "mcp.json")
 	b, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"board": map[string]any{
 		"type": "http", "url": cfg.BaseURL + "/mcp",
-		"headers": map[string]string{"Authorization": "Bearer " + cfg.Token},
+		"headers": map[string]string{"Authorization": "Bearer " + agentToken},
 	}}})
 	if err := os.WriteFile(mcpConfig, b, 0o600); err != nil {
 		return err
@@ -128,7 +135,7 @@ func build(ctx context.Context, cfg config, api *api, claim claimResp, log io.Wr
 	api.stage(ctx, cfg.RunID, "agent")
 	actx, cancel := context.WithTimeout(ctx, agentTimeout)
 	defer cancel()
-	agentEnv := append(gitEnv, "BOARD_URL="+cfg.BaseURL, "RUN_ID="+cfg.RunID, "AGENT_WORKFLOWS="+onOff(claim.Workflows))
+	agentEnv := append(gitEnv, "BOARD_URL="+cfg.BaseURL, "RUN_ID="+cfg.RunID, "RUN_TOKEN="+agentToken, "AGENT_WORKFLOWS="+onOff(claim.Workflows))
 	if fed, err := claudeIdentity(actx, cfg.WorkDir, http.DefaultClient); err != nil {
 		return fmt.Errorf("claude identity token: %w", err)
 	} else if fed != nil {
@@ -214,11 +221,12 @@ func onOff(b bool) string {
 }
 
 // childEnv drops GH_APP_* and RUNNER_TOKEN (a job still mounting the old
-// secrets) so neither git nor the agent sees a long-lived credential.
+// secrets) so neither git nor the agent sees a long-lived credential, and
+// RUN_TOKEN, the runner's own: the agent gets a derived one.
 func childEnv(environ []string) []string {
 	var out []string
 	for _, kv := range environ {
-		if !strings.HasPrefix(kv, "GH_APP_") && !strings.HasPrefix(kv, "RUNNER_TOKEN=") {
+		if !strings.HasPrefix(kv, "GH_APP_") && !strings.HasPrefix(kv, "RUNNER_TOKEN=") && !strings.HasPrefix(kv, "RUN_TOKEN=") {
 			out = append(out, kv)
 		}
 	}

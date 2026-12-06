@@ -30,6 +30,7 @@ const (
 	sessionCookie = "session"
 	hostCookie    = "__Host-session" // multi-tenant mode over https: host-only, so app subdomains can't set it
 	stateCookie   = "oauth_state"
+	hostState     = "__Host-oauth_state" // over https: host-only, so a sibling subdomain can't plant one
 	sessionTTL    = 30 * 24 * time.Hour
 )
 
@@ -183,6 +184,29 @@ func (a *Auth) TenantRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/github/link", a.handleLink)
 	mux.HandleFunc("POST /auth/github/unlink", a.handleUnlink)
 	mux.HandleFunc("POST /auth/logout", a.handleLogout)
+}
+
+// stateName is the sign-in state cookie's name.
+func (a *Auth) stateName() string {
+	if a.secure {
+		return hostState
+	}
+	return stateCookie
+}
+
+// statePath scopes the state cookie; a __Host- cookie must use "/".
+func (a *Auth) statePath() string {
+	if a.secure {
+		return "/"
+	}
+	return a.authPath
+}
+
+// stateSig signs a state cookie's payload for identity: the session linking
+// an account, "" for a sign-in. A cookie made for someone else's link, or not
+// by this server at all, fails the callback.
+func (a *Auth) stateSig(identity, payload string) string {
+	return a.mac("state|" + identity + "|" + payload)[:32]
 }
 
 func (a *Auth) cookie() string {
@@ -502,15 +526,18 @@ func (a *Auth) startLink(w http.ResponseWriter, r *http.Request, oc *oauth2.Conf
 	b := make([]byte, 16)
 	rand.Read(b)
 	state := hex.EncodeToString(b)
+	identity := ""
 	if link {
 		next = "link|" + next // next starts with "/", so this can't be a path
+		identity = a.login(r)
 	}
 	sameSite := http.SameSiteLaxMode
 	if oc == a.apple && a.secure {
 		sameSite = http.SameSiteNoneMode // Apple's callback is a cross-site POST
 	}
+	payload := state + "|" + next
 	http.SetCookie(w, &http.Cookie{
-		Name: stateCookie, Value: state + "|" + next, Path: a.authPath, MaxAge: 600,
+		Name: a.stateName(), Value: a.stateSig(identity, payload) + "." + payload, Path: a.statePath(), MaxAge: 600,
 		HttpOnly: true, Secure: a.secure, SameSite: sameSite,
 	})
 	http.Redirect(w, r, oc.AuthCodeURL(state, opts...), http.StatusFound)
@@ -524,20 +551,27 @@ func (a *Auth) checkState(w http.ResponseWriter, r *http.Request, provider strin
 
 // checkLinkState is checkState, also reporting a link started by startLink.
 func (a *Auth) checkLinkState(w http.ResponseWriter, r *http.Request, provider string) (next string, link, ok bool) {
-	c, err := r.Cookie(stateCookie)
+	c, err := r.Cookie(a.stateName())
 	if err != nil {
 		a.record(r, provider, "", db.SignInStateMissed, "")
 		http.Error(w, "sign-in expired; try again", http.StatusBadRequest)
 		return "", false, false
 	}
-	state, next, _ := strings.Cut(c.Value, "|")
-	if subtle.ConstantTimeCompare([]byte(state), []byte(r.FormValue("state"))) != 1 {
+	sig, payload, _ := strings.Cut(c.Value, ".")
+	state, next, _ := strings.Cut(payload, "|")
+	next, link = strings.CutPrefix(next, "link|")
+	identity := ""
+	if link {
+		// A link is good only for the session that started it.
+		identity = a.login(r)
+	}
+	if !hmac.Equal([]byte(sig), []byte(a.stateSig(identity, payload))) ||
+		subtle.ConstantTimeCompare([]byte(state), []byte(r.FormValue("state"))) != 1 {
 		a.record(r, provider, "", db.SignInStateBad, next)
 		http.Error(w, "bad sign-in state; try again", http.StatusBadRequest)
 		return "", false, false
 	}
-	http.SetCookie(w, &http.Cookie{Name: stateCookie, Path: a.authPath, MaxAge: -1})
-	next, link = strings.CutPrefix(next, "link|")
+	http.SetCookie(w, &http.Cookie{Name: a.stateName(), Path: a.statePath(), MaxAge: -1, Secure: a.secure})
 	return next, link, true
 }
 

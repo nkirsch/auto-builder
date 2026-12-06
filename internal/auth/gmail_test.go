@@ -65,7 +65,7 @@ func TestGmailConnectAndMail(t *testing.T) {
 	}
 
 	r := signedIn(httptest.NewRequest(http.MethodGet, "/auth/gmail/callback?state=abc&code=c", nil))
-	r.AddCookie(&http.Cookie{Name: stateCookie, Value: "abc|/admin"})
+	r.AddCookie(stateFor(a, "", "abc|/admin"))
 	w := httptest.NewRecorder()
 	a.handleGmailCallback(w, r)
 	if w.Code != http.StatusFound || w.Header().Get("Location") != "/admin" {

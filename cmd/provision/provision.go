@@ -31,6 +31,8 @@ type Provisioner struct {
 	// service and image repo get Label=<slug> so the billing export
 	// attributes their cost.
 	Label string
+	// RepoCreated, when set, records that the app's repo is the provisioner's own.
+	RepoCreated func(ctx context.Context) error
 	// Report, when set, records a step's state (running, done, failed).
 	Report func(ctx context.Context, step, state, errText string)
 }
@@ -75,6 +77,17 @@ func (p *Provisioner) Create(ctx context.Context, t tenant.Tenant) error {
 				return fmt.Errorf("create repo: %w", err)
 			}
 			empty = true
+		}
+		if t.RepoCreated {
+			return nil
+		}
+		// Never adopt a repo that already has code: the app's board would
+		// then build, and its deployer deploy from, someone else's repo.
+		if !empty {
+			return fmt.Errorf("repo %s already exists and wasn't made for this app", t.Repo)
+		}
+		if p.RepoCreated != nil {
+			return p.RepoCreated(ctx)
 		}
 		return nil
 	}); err != nil {
@@ -255,8 +268,11 @@ func (p *Provisioner) Delete(ctx context.Context, t tenant.Tenant) error {
 			errs = append(errs, fmt.Errorf("%s %s: %w", s[0], s[1], err))
 		}
 	}
-	if err := p.GitHub.Archive(ctx, t.Repo); err != nil && !github.IsNotFound(err) {
-		errs = append(errs, fmt.Errorf("archive repo: %w", err))
+	// Only a repo the provisioner made: a refused one (it already existed) stays as it is.
+	if t.RepoCreated {
+		if err := p.GitHub.Archive(ctx, t.Repo); err != nil && !github.IsNotFound(err) {
+			errs = append(errs, fmt.Errorf("archive repo: %w", err))
+		}
 	}
 	return errors.Join(errs...)
 }

@@ -351,14 +351,15 @@ func run() error {
 	s.runnerRoutes(mux, tools.Handler())
 	mux.Handle("POST /api/gate/tick", auth.Bearer(cfg.TickToken, http.HandlerFunc(s.tick)))
 
-	handler, err := site(cfg.BaseURL, cfg.SiteDir, mux, b.Version)
+	// The board is never framed; the site around it may be.
+	handler, err := site(cfg.BaseURL, cfg.SiteDir, noFrame(mux), b.Version)
 	if err != nil {
 		return err
 	}
 	var seen seenNoter
 	handler = seen.wrap(handler, a.SignedIn, s.recordSeen)
 	handler = redirectHosts(cfg.BaseURL, cfg.RedirectHosts, handler)
-	srv := &http.Server{Addr: ":" + cfg.Port, Handler: logRequests(handler, a.SignedIn), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: logRequests(hsts(cfg.BaseURL, handler), a.SignedIn), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -656,6 +657,28 @@ type statusWriter struct {
 
 func (w *statusWriter) WriteHeader(code int)        { w.code = code; w.ResponseWriter.WriteHeader(code) }
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// noFrame keeps pages out of frames. A page that can be framed can be
+// clicked through unseen (Approve, Run now, Release), and a hub's apps are
+// same-site with it, so the session cookie rides along in their frames.
+func noFrame(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// hsts tells browsers to keep an https deployment on https.
+func hsts(baseURL string, next http.Handler) http.Handler {
+	if !strings.HasPrefix(baseURL, "https://") {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		next.ServeHTTP(w, r)
+	})
+}
 
 // logRequests logs each request but /health; who names a signed-in
 // session's identity ("" when signed out), with the client IP.

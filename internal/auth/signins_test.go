@@ -22,13 +22,13 @@ func TestSignInsRecorded(t *testing.T) {
 		srv := fakeProvider(t, map[string]any{"email": email, "email_verified": verified})
 		a.google.Endpoint.TokenURL = srv.URL + "/token"
 		a.userinfo = srv.URL + "/userinfo"
-		callback(a.handleGoogleCallback, "/auth/google/callback")
+		callback(a, a.handleGoogleCallback, "/auth/google/callback")
 	}
 	github := func(login string) {
 		srv := fakeProvider(t, map[string]string{"login": login})
 		a.oauth.Endpoint.TokenURL = srv.URL + "/token"
 		a.api = srv.URL
-		callback(a.handleCallback, "/auth/callback")
+		callback(a, a.handleCallback, "/auth/callback")
 	}
 	google("Juniper@Example.com", true)
 	google("stranger@example.com", true)
@@ -37,7 +37,7 @@ func TestSignInsRecorded(t *testing.T) {
 	github("juniper")
 	github("someone")
 	r := httptest.NewRequest(http.MethodGet, "/auth/callback?state=nope&code=c", nil)
-	r.AddCookie(&http.Cookie{Name: stateCookie, Value: "abc|/"})
+	r.AddCookie(stateFor(a, "", "abc|/"))
 	r.Header.Set("X-Forwarded-For", "203.0.113.9, 10.0.0.1")
 	r.Header.Set("User-Agent", "Mozilla/5.0")
 	a.handleCallback(httptest.NewRecorder(), r)
@@ -123,7 +123,7 @@ func TestMultiSignInsRecorded(t *testing.T) {
 	a.google.Endpoint.TokenURL = srv.URL + "/token"
 	a.userinfo = srv.URL + "/userinfo"
 	r := httptest.NewRequest(http.MethodGet, "/auth/google/callback?state=abc&code=c", nil)
-	r.AddCookie(&http.Cookie{Name: stateCookie, Value: "abc|/alpha/items/1"})
+	r.AddCookie(stateFor(a, "", "abc|/alpha/items/1"))
 	a.handleGoogleCallback(httptest.NewRecorder(), r)
 
 	var lines []string

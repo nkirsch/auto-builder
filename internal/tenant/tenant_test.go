@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	autobuilder "github.com/nkirsch/auto-builder"
 	"github.com/nkirsch/auto-builder/internal/db"
 )
 
@@ -269,6 +270,17 @@ func TestRunTokens(t *testing.T) {
 	if _, _, err := r.RunToken(ctx, tok+"x"); !errors.Is(err, db.ErrNotFound) {
 		t.Errorf("wrong token: %v", err)
 	}
+	// The agent's derived token is good for /mcp, not the runner API.
+	agent := autobuilder.AgentToken(tok)
+	if _, _, err := r.RunToken(ctx, agent); !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("agent token as the runner's: %v", err)
+	}
+	if slug, run, err := r.AgentToken(ctx, agent); err != nil || slug != "alpha" || run != 7 {
+		t.Errorf("agent token: %s %d %v", slug, run, err)
+	}
+	if _, run, err := r.AgentToken(ctx, tok); err != nil || run != 7 {
+		t.Errorf("runner token on /mcp: %d %v", run, err)
+	}
 	var stored int
 	r.Control.QueryRow(ctx, `SELECT count(*) FROM run_tokens WHERE encode(hash, 'hex') = $1`, tok).Scan(&stored)
 	if stored != 0 {
@@ -282,6 +294,9 @@ func TestRunTokens(t *testing.T) {
 	}
 	if _, _, err := r.RunToken(ctx, tok); !errors.Is(err, db.ErrNotFound) {
 		t.Errorf("revoked token resolves: %v", err)
+	}
+	if _, _, err := r.AgentToken(ctx, agent); !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("revoked agent token resolves: %v", err)
 	}
 	tok, _ = r.IssueRunToken(ctx, "alpha", 8)
 	r.Control.Exec(ctx, `UPDATE run_tokens SET expires_at = now() - interval '1 second'`)
@@ -330,5 +345,33 @@ func TestCreators(t *testing.T) {
 	}
 	if err := r.RemoveCreator(ctx, "jerry"); !errors.Is(err, db.ErrNotFound) {
 		t.Errorf("removed twice: %v", err)
+	}
+}
+
+func TestProvisionQueue(t *testing.T) {
+	ctx := context.Background()
+	r := testRegistry(t)
+	if _, _, err := r.ClaimProvision(ctx); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("empty queue: %v", err)
+	}
+	r.RequestProvision(ctx, "alpha", "create")
+	r.RequestProvision(ctx, "", "upstream")
+	if slug, action, err := r.ClaimProvision(ctx); err != nil || slug != "alpha" || action != "create" {
+		t.Fatalf("first claim: %q %q %v", slug, action, err)
+	}
+	if slug, action, err := r.ClaimProvision(ctx); err != nil || slug != "" || action != "upstream" {
+		t.Fatalf("second claim: %q %q %v", slug, action, err)
+	}
+	if _, _, err := r.ClaimProvision(ctx); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("claimed twice: %v", err)
+	}
+	// A request whose job never started doesn't run on a later start.
+	r.RequestProvision(ctx, "alpha", "delete")
+	r.Control.Exec(ctx, `UPDATE provision_requests SET requested_at = now() - interval '2 hours' WHERE claimed_at IS NULL`)
+	if _, _, err := r.ClaimProvision(ctx); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("stale request claimed: %v", err)
+	}
+	if err := r.RequestProvision(ctx, "alpha", "rm -rf"); err == nil {
+		t.Error("unknown action queued")
 	}
 }

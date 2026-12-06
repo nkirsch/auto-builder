@@ -145,7 +145,7 @@ func TestMountedUnderPath(t *testing.T) {
 	a.cfg.ClientID = "id"
 	a.oauth.ClientID = "id"
 	a.handleGitHub(w, httptest.NewRequest(http.MethodGet, "/auth/github?next=/items/1", nil))
-	if c := w.Result().Cookies(); len(c) != 1 || c[0].Path != "/iterate/auth" {
-		t.Errorf("state cookie = %+v, want Path /iterate/auth", c)
+	if c := w.Result().Cookies(); len(c) != 1 || c[0].Name != hostState || c[0].Path != "/" {
+		t.Errorf("state cookie = %+v, want __Host- at Path /", c)
 	}
 }

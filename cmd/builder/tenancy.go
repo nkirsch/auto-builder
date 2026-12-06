@@ -75,7 +75,14 @@ func runTenancy(ctx context.Context, cfg config) error {
 		// The platform repo keeps up with upstream through the provision image (UPSTREAM_JOB).
 		h.upstream = &gate.Upstream{State: reg, GitHub: github.ForApp(app), Repo: cfg.Repo, Upstream: cfg.Upstream,
 			Branch: "master", Start: func(ctx context.Context) error {
-				exec, err := upstreamer.LaunchEnv(ctx, map[string]string{"ACTION": "upstream"})
+				// A job shared with provisioning reads its work from the queue;
+				// one kept only for this (no database) merges upstream by default.
+				if cfg.UpstreamJob == cfg.ProvisionJob {
+					if err := reg.RequestProvision(ctx, "", "upstream"); err != nil {
+						return err
+					}
+				}
+				exec, err := upstreamer.LaunchEnv(ctx, nil)
 				if err == nil {
 					slog.Info("upstream merge launched", "execution", exec)
 				}
@@ -91,7 +98,7 @@ func runTenancy(ctx context.Context, cfg config) error {
 			return fmt.Errorf("billing: %w", err)
 		}
 	}
-	srv := &http.Server{Addr: ":" + cfg.Port, Handler: logRequests(h.routes(), h.auth.SignedIn), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: logRequests(hsts(cfg.BaseURL, noFrame(h.routes())), h.auth.SignedIn), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -311,7 +318,7 @@ func (h *hub) routes() http.Handler {
 	}
 	// The runner's endpoints take its run's RUN_TOKEN, which names the tenant.
 	run := func(f func(*server, http.ResponseWriter, *http.Request)) http.HandlerFunc {
-		return h.runner(func(rt *tenantRT, id int, w http.ResponseWriter, r *http.Request) {
+		return h.runner(false, func(rt *tenantRT, id int, w http.ResponseWriter, r *http.Request) {
 			if r.PathValue("id") != fmt.Sprint(id) {
 				http.Error(w, "token is for another run", http.StatusForbidden)
 				return
@@ -328,7 +335,7 @@ func (h *hub) routes() http.Handler {
 			slog.Error("revoke run token", "tenant", s.slug, "err", err)
 		}
 	}))
-	mux.HandleFunc("GET /api/runner/attachments/{id}", h.runner(func(rt *tenantRT, _ int, w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/runner/attachments/{id}", h.runner(true, func(rt *tenantRT, _ int, w http.ResponseWriter, r *http.Request) {
 		rt.srv.attachment(w, r)
 	}))
 	mux.Handle("POST /api/gate/tick", auth.Bearer(h.cfg.TickToken, http.HandlerFunc(h.tick)))
@@ -337,15 +344,21 @@ func (h *hub) routes() http.Handler {
 	return redirectHosts(h.cfg.BaseURL, h.cfg.RedirectHosts, h.authHost(h.visitorsHost(h.seen.wrap(mux, h.auth.SignedIn, h.reg.RecordSeen))))
 }
 
-// runner authenticates a RUN_TOKEN and hands its tenant and run to f.
-func (h *hub) runner(f func(rt *tenantRT, runID int, w http.ResponseWriter, r *http.Request)) http.HandlerFunc {
+// runner authenticates a RUN_TOKEN and hands its tenant and run to f; with
+// agentOK the agent's token will do too (/mcp, attachments), never for the
+// runner API.
+func (h *hub) runner(agentOK bool, f func(rt *tenantRT, runID int, w http.ResponseWriter, r *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || token == "" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		slug, runID, err := h.reg.RunToken(r.Context(), token)
+		resolve := h.reg.RunToken
+		if agentOK {
+			resolve = h.reg.AgentToken
+		}
+		slug, runID, err := resolve(r.Context(), token)
 		if errors.Is(err, db.ErrNotFound) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -1271,7 +1284,12 @@ func (h *hub) provision(ctx context.Context, slug, action string) error {
 			return err
 		}
 	}
-	exec, err := h.provisioner.LaunchEnv(ctx, map[string]string{"TENANT": slug, "ACTION": action})
+	// The job takes its work from the queue, not from env overrides: the hub
+	// may only start it (run.jobs.run), never shape what it runs as.
+	if err := h.reg.RequestProvision(ctx, slug, action); err != nil {
+		return err
+	}
+	exec, err := h.provisioner.LaunchEnv(ctx, nil)
 	if err != nil {
 		slog.Error("provision", "tenant", slug, "err", err)
 		return err

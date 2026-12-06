@@ -25,7 +25,7 @@ func (h *hub) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasPrefix(token, tenant.OAuthAccessPrefix) {
-		h.runner(func(rt *tenantRT, _ int, w http.ResponseWriter, r *http.Request) {
+		h.runner(true, func(rt *tenantRT, _ int, w http.ResponseWriter, r *http.Request) {
 			rt.mcp.ServeHTTP(w, r)
 		})(w, r)
 		return

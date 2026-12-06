@@ -185,8 +185,9 @@ secret_access builder-server "$SERVER_SECRETS"
 secret_access builder-runner "$RUNNER_SECRETS"
 drop_proj_role builder-server roles/secretmanager.secretAccessor
 drop_proj_role builder-runner roles/secretmanager.secretAccessor
-# Deploys only update the existing service and job (no IAM changes): run.developer.
-proj_role builder-deployer roles/run.developer
+# Deploys only update the existing service and job: run.developer on those
+# two (granted below, once they exist), not on the project, which other
+# services and jobs may share.
 drop_proj_role builder-deployer roles/run.admin
 retry g artifacts repositories add-iam-policy-binding "$AR_REPO" --location "$REGION" \
   --member "serviceAccount:$(sa builder-deployer)" --role roles/artifactregistry.writer >/dev/null
@@ -283,9 +284,18 @@ for s in $OLD_RUNNER_SECRETS; do
   g secrets remove-iam-policy-binding "$s" --member "serviceAccount:$(sa builder-runner)" \
     --role roles/secretmanager.secretAccessor >/dev/null 2>&1 || true
 done
-# Server launches the job with a RUN_ID override.
+# Server launches the job with RUN_ID and RUN_TOKEN overrides and cancels its
+# executions; it can't update the job.
 retry g run jobs add-iam-policy-binding "$JOB" --region "$REGION" \
-  --member "serviceAccount:$(sa builder-server)" --role roles/run.developer >/dev/null
+  --member "serviceAccount:$(sa builder-server)" --role roles/run.jobsExecutorWithOverrides >/dev/null
+g run jobs remove-iam-policy-binding "$JOB" --region "$REGION" \
+  --member "serviceAccount:$(sa builder-server)" --role roles/run.developer >/dev/null 2>&1 || true
+# Deploys update this service and this job only.
+retry g run services add-iam-policy-binding "$SERVICE" --region "$HUB_REGION" \
+  --member "serviceAccount:$(sa builder-deployer)" --role roles/run.developer >/dev/null
+retry g run jobs add-iam-policy-binding "$JOB" --region "$REGION" \
+  --member "serviceAccount:$(sa builder-deployer)" --role roles/run.developer >/dev/null
+drop_proj_role builder-deployer roles/run.developer
 retry g iam service-accounts add-iam-policy-binding "$(sa builder-runner)" \
   --member "serviceAccount:$(sa builder-server)" --role roles/iam.serviceAccountUser >/dev/null
 
@@ -308,9 +318,17 @@ if gh auth status >/dev/null 2>&1; then
     -F delete_branch_on_merge=true >/dev/null
   # GitHub follows branch renames, so check the name that comes back.
   if [ "$(gh api "repos/$REPO/branches/master" --jq .name 2>/dev/null)" = master ]; then
+    # Upstream also requires a code owner's review on the paths .github/CODEOWNERS
+    # names (sign-in, infra, workflows): the agent merges its own PRs, and what
+    # merges here reaches every hub. Not on forks: their upstream merges carry
+    # those paths and land without a person. Admins can still merge (--admin).
+    reviews=null
+    if [ "${CODE_OWNER_REVIEW:-$([ "$REPO" = "${UPSTREAM:-nkirsch/auto-builder}" ] && echo on)}" = on ]; then
+      reviews='{"require_code_owner_reviews":true,"required_approving_review_count":0}'
+    fi
     gh api -X PUT "repos/$REPO/branches/master/protection" --input - >/dev/null <<JSON
 {"required_status_checks":{"strict":false,"contexts":["test"]},"enforce_admins":false,
- "required_pull_request_reviews":null,"restrictions":null}
+ "required_pull_request_reviews":$reviews,"restrictions":null}
 JSON
   else
     echo "!! no master branch yet; re-run after it exists to protect it"

@@ -64,6 +64,8 @@ type Tenant struct {
 	Error                               string
 	// Existing is a repo that deploys itself: never provisioned, ready from the start.
 	Existing bool
+	// RepoCreated means the provisioner made the repo, or took it empty.
+	RepoCreated bool
 	// Steps is the last provisioning's progress, in ProvisionSteps order.
 	Steps []Step
 	// BillingAccount pays for it; 0 for not billed.
@@ -201,11 +203,11 @@ func (r *Registry) Create(ctx context.Context, t Tenant) error {
 	return err
 }
 
-const tenantCols = `slug, name, repo, status, created_by, created_at, provisioned_at, error, existing, steps, coalesce(billing_account, 0)`
+const tenantCols = `slug, name, repo, status, created_by, created_at, provisioned_at, error, existing, steps, coalesce(billing_account, 0), repo_created`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
-	err := row.Scan(&t.Slug, &t.Name, &t.Repo, &t.Status, &t.CreatedBy, &t.CreatedAt, &t.ProvisionedAt, &t.Error, &t.Existing, &t.Steps, &t.BillingAccount)
+	err := row.Scan(&t.Slug, &t.Name, &t.Repo, &t.Status, &t.CreatedBy, &t.CreatedAt, &t.ProvisionedAt, &t.Error, &t.Existing, &t.Steps, &t.BillingAccount, &t.RepoCreated)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, db.ErrNotFound
 	}
@@ -233,6 +235,35 @@ func (r *Registry) Tenants(ctx context.Context) ([]Tenant, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// SetRepoCreated records that the provisioner made slug's repo.
+func (r *Registry) SetRepoCreated(ctx context.Context, slug string) error {
+	_, err := r.Control.Exec(ctx, `UPDATE tenants SET repo_created = true WHERE slug = $1`, slug)
+	return err
+}
+
+// provisionStale is how long a queued request waits for a job before it's
+// dropped: one whose job never started mustn't run on a later start.
+const provisionStale = time.Hour
+
+// RequestProvision queues action (create, sync, delete; upstream with no slug)
+// for the provision job, which the caller then starts.
+func (r *Registry) RequestProvision(ctx context.Context, slug, action string) error {
+	_, err := r.Control.Exec(ctx, `INSERT INTO provision_requests (tenant, action) VALUES ($1, $2)`, slug, action)
+	return err
+}
+
+// ClaimProvision takes the oldest queued request, or db.ErrNotFound.
+func (r *Registry) ClaimProvision(ctx context.Context) (slug, action string, err error) {
+	err = r.Control.QueryRow(ctx, `UPDATE provision_requests SET claimed_at = now() WHERE id = (
+			SELECT id FROM provision_requests WHERE claimed_at IS NULL AND requested_at > $1
+			ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING tenant, action`, time.Now().Add(-provisionStale)).Scan(&slug, &action)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = db.ErrNotFound
+	}
+	return slug, action, err
 }
 
 // SetStatus records the provisioner's result; ready stamps provisioned_at.

@@ -73,17 +73,21 @@ func (c *CloudRunJob) Cancel(ctx context.Context, _ int, execution string) error
 	return nil
 }
 
-// LaunchEnv runs the job with env overridden, returning the execution name.
+// LaunchEnv runs the job with env overridden (as it is, with none), returning the execution name.
 func (c *CloudRunJob) LaunchEnv(ctx context.Context, env map[string]string) (string, error) {
 	var vars []any
 	for k, v := range env {
 		vars = append(vars, map[string]string{"name": k, "value": v})
 	}
-	body, _ := json.Marshal(map[string]any{
-		"overrides": map[string]any{
-			"containerOverrides": []any{map[string]any{"env": vars}},
-		},
-	})
+	// No env means no overrides, which needs only run.jobs.run (roles/run.invoker).
+	body := []byte("{}")
+	if len(vars) > 0 {
+		body, _ = json.Marshal(map[string]any{
+			"overrides": map[string]any{
+				"containerOverrides": []any{map[string]any{"env": vars}},
+			},
+		})
+	}
 	u := fmt.Sprintf("https://run.googleapis.com/v2/projects/%s/locations/%s/jobs/%s:run", c.Project, c.Region, c.Job)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {

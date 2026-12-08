@@ -130,6 +130,8 @@ type Board struct {
 	// every board, this one's under Slug; else the board's store has them.
 	SignIns db.SignInLog
 	Slug    string
+	// Chat, when set, offers members a chat with Claude about the board and its items.
+	Chat Chatter
 	// LinkKey, when set, signs attachment links that work without signing in
 	// (AttachmentURL), for the items' GitHub issues.
 	LinkKey []byte
@@ -202,6 +204,14 @@ func (b *Board) Routes(mux *http.ServeMux) error {
 	mux.Handle("POST /admin/workflows", admin(b.setAgentWorkflows))
 	mux.Handle("POST /admin/model", admin(b.setAgentModel))
 	mux.Handle("POST /theme", member(b.setTheme))
+	if b.Chat != nil {
+		mux.Handle("GET /chat", member(b.chatGate(b.chatStart)))
+		mux.Handle("GET /chat/{id}", member(b.chatGate(b.chatPage)))
+		mux.Handle("POST /chat", member(b.chatGate(b.chatSend)))
+		mux.Handle("POST /chat/{id}/use/{msg}", member(b.chatGate(b.chatUse)))
+		mux.Handle("POST /admin/chat", admin(b.setChat))
+		mux.Handle("POST /admin/chat-model", admin(b.setChatModel))
+	}
 	return nil
 }
 
@@ -349,6 +359,7 @@ type page struct {
 	// LinkGitHub offers Google members connecting their GitHub accounts.
 	LinkGitHub bool
 	Preview    *preview // an item's link preview, from a signed share link
+	Chat       bool     // the chat with Claude is on
 	Data       any
 }
 
@@ -387,7 +398,7 @@ func (b *Board) renderRefresh(w http.ResponseWriter, r *http.Request, name, titl
 	p := page{Me: me, Unread: unread, Title: title, GitSHA: b.GitSHA, Repo: cmp.Or(b.CodeRepo, b.Repo), Flash: r.URL.Query().Get("m"),
 		BotName: b.BotLogin, Theme: theme(r), Path: r.URL.RequestURI(), BaseURL: strings.TrimSuffix(b.BaseURL, "/"),
 		AppName: b.Name, SiteURL: b.SiteURL, NewApp: yourApp(b.CreateAppURL), Refresh: refresh, Names: names, Data: data,
-		Running: running}
+		Running: running, Chat: me.Login != "" && b.chatOn(r.Context())}
 	p.Version = b.Version()
 	if me.IsAdmin() {
 		p.Pending, p.Releasing = b.releaseState(r.Context())
@@ -1158,7 +1169,16 @@ func (b *Board) admin(w http.ResponseWriter, r *http.Request) {
 	if b.HubAdmin != nil && b.HubAdmin(r) {
 		hub = map[string]any{"Billing": b.Billing}
 	}
-	b.render(w, r, "admin", "Admin", map[string]any{"Hub": hub, "Members": members, "Stuck": stuck, "Hold": b.inviteHold(r.Context()), "Costs": costs, "Traffic": b.Traffic, "Visitors": b.Visitors,
+	var chatSet map[string]any
+	if b.Chat != nil {
+		on, chatModel, err := b.Store.ChatSettings(r.Context())
+		if err != nil {
+			b.fail(w, err)
+			return
+		}
+		chatSet = map[string]any{"On": on, "Model": chatModel, "CanSwitch": b.canSwitchChat(r)}
+	}
+	b.render(w, r, "admin", "Admin", map[string]any{"Hub": hub, "Chat": chatSet, "Members": members, "Stuck": stuck, "Hold": b.inviteHold(r.Context()), "Costs": costs, "Traffic": b.Traffic, "Visitors": b.Visitors,
 		"Limit": limit, "MemberCosts": byMember, "Stats": []db.RunStats{recent, all}, "Upstream": upstream, "Mail": mail, "HubLimits": b.HubLimits,
 		"Workflows": workflows, "Model": model, "Models": db.AgentModels, "GitHub": b.gitHubSignIn()})
 }

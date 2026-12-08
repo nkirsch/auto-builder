@@ -143,6 +143,46 @@ non-bot change (create, reply, approve) and drives the gate.
   list, where they re-assign an item back to one of its board's admins.
   Admins clear an escalation; escalating and clearing are human activity.
 
+## Chat
+
+A live conversation with Claude (`internal/chat`, the Messages API with the
+Go SDK) about the site and the board: a Chat page (`/chat`, nav link) and an
+"Ask Claude about this item…" box on each item page, for every member. It
+needs a Claude credential on the server (below) and is off on each board
+until turned on under Chat on `/admin` (`settings.chat_on`): by the board's
+admins, or on a hub's app by the hub's platform admins, who also set its
+spend limit. Off, there's no link and its pages 404; without the
+credential, `/admin` says what's missing. The model is the agent's
+(`settings.agent_model`) unless the Chat model picker sets one for chat
+alone (`settings.chat_model`), e.g. Sonnet for chat with Opus building.
+- Chats (`chats`, `chat_messages`) belong to one member, optionally one item,
+  and are private to them (others get 404). `/chat` opens your latest board
+  chat, `/chat?item=N` your latest about item N, `?new=1` a fresh one; the
+  item page's box carries on its latest chat. The page lists your 20 latest.
+- `POST /chat` stores the message, calls Claude synchronously (effort medium, the server-side refusal fallback on
+  Sonnet and Opus) and redirects back; a short inline script shows "Claude is
+  thinking…" and sends on ⌘/Ctrl-Enter.
+- The system prompt names the member, the board, the repo and the site, and
+  for an item chat holds the item and its whole thread. Tools: `list_items`,
+  `get_item`, `list_files` / `read_file` (the repo's default branch, through
+  the App, when configured), and `suggest_ask` / `suggest_reply`, which
+  attach a draft to Claude's reply. The draft shows as an editable form;
+  posting it files the ask or reply as the member, exactly as the board's
+  own forms do (human activity, notifications, the gate), once per draft
+  (`chat_messages.used_item`). Chatting by itself is not human activity and
+  never wakes the gate.
+- Cost: each reply's tokens are priced per model and stored on it
+  (`chat_messages.cost_usd`); chat spend counts toward the board's spend
+  limit, its 30-day and total cost, and billing's AI cost alongside runs.
+  At the limit, chat pauses with a note. Each member may send 60 messages an
+  hour; the last 40 messages go to Claude.
+- Credentials: `CHAT_ANTHROPIC_API_KEY` (secret, mounted by `bootstrap.sh` /
+  `tenancy.sh` once set), or Workload Identity Federation for the server's
+  service account (`CHAT_FEDERATION_RULE_ID` + `ANTHROPIC_ORGANIZATION_ID`,
+  optional `ANTHROPIC_SERVICE_ACCOUNT_ID` / `ANTHROPIC_WORKSPACE_ID`; a rule
+  for the server SA, not the runner's). The server's names are its own so
+  the runner's `ANTHROPIC_*` never turn chat on by accident.
+
 ## Gate (server-side, no poller)
 
 Triggers, checked on board activity, on Run now, and on a Cloud Scheduler
@@ -401,7 +441,7 @@ are filled with `gcloud secrets versions add`.
 
 `DATABASE_URL`, `SESSION_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
 `TICK_TOKEN`, `ANTHROPIC_API_KEY`, `GH_APP_ID`, `GH_APP_INSTALLATION_ID`,
-`GH_APP_PRIVATE_KEY`; env `SIGNAL_URL` (default https://signal.nick.org) for admin pushes.
+`GH_APP_PRIVATE_KEY`; optional `CHAT_ANTHROPIC_API_KEY` (server: turns on Chat); env `SIGNAL_URL` (default https://signal.nick.org) for admin pushes.
 
 ## GCP resources (`infra/bootstrap.sh`, idempotent)
 

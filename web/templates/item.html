@@ -47,6 +47,15 @@
 {{with $it.CloseNote}}<p class="note">Closed: {{.}}</p>{{end}}
 <a id="end"></a>
 
+{{if $.Chat}}
+<form method="post" action="{{base}}/chat" class="ask-claude row">
+  <input type="hidden" name="item" value="{{$it.ID}}">
+  <input name="body" maxlength="10000" placeholder="Ask Claude about this item…" aria-label="Ask Claude about this item" required>
+  <button class="secondary">Ask Claude</button>
+  <a href="{{base}}/chat?item={{$it.ID}}" class="hint">Your chats about it</a>
+</form>
+{{end}}
+
 <form method="post" action="{{base}}/items/{{$it.ID}}/responses" enctype="multipart/form-data" class="stack">
   {{if and $me.IsAdmin (eq $it.Status "closed" "shipped")}}<p class="hint">Replying reopens this item so the agent picks it up again.</p>{{end}}
   {{if and $me.IsAdmin (eq $it.Status "merged")}}<p class="hint">Replying reopens this item once it ships, so the agent picks it up again.</p>{{end}}

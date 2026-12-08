@@ -33,6 +33,9 @@ HOME_HOST=${HOME_HOST-}
 # Reporting spend to a hub (TENANCY.md): its URL and this board's token, kept
 # in secret SPEND_REPORT_TOKEN. Empty keeps the service's or the secret's.
 SPEND_REPORT_TO=${SPEND_REPORT_TO-}
+# Anthropic API key for the boards' chat with Claude, stored in secret
+# CHAT_ANTHROPIC_API_KEY; empty keeps the secret's (none: no chat).
+CHAT_ANTHROPIC_API_KEY=${CHAT_ANTHROPIC_API_KEY-}
 SPEND_REPORT_TOKEN=${SPEND_REPORT_TOKEN-}
 # DEPLOY_ON from app.env over app.defaults.env, as the workflows read it.
 DEPLOY_ON=$(cd "$(dirname "$0")/.." && awk -F= '/^DEPLOY_ON=/ {v=$2} END {print v}' app.defaults.env app.env 2>/dev/null)
@@ -161,6 +164,15 @@ if [ -n "$SPEND_REPORT_TOKEN" ]; then
   fi
 fi
 if g secrets describe SPEND_REPORT_TOKEN >/dev/null 2>&1; then SERVER_SECRETS="$SERVER_SECRETS SPEND_REPORT_TOKEN"; fi
+# CHAT_ANTHROPIC_API_KEY turns on the board's chat with Claude (DESIGN.md "Chat").
+if [ -n "$CHAT_ANTHROPIC_API_KEY" ]; then
+  if ! g secrets describe CHAT_ANTHROPIC_API_KEY >/dev/null 2>&1; then
+    printf '%s' "$CHAT_ANTHROPIC_API_KEY" | g secrets create CHAT_ANTHROPIC_API_KEY --replication-policy automatic --data-file -
+  elif [ "$(g secrets versions access latest --secret CHAT_ANTHROPIC_API_KEY)" != "$CHAT_ANTHROPIC_API_KEY" ]; then
+    printf '%s' "$CHAT_ANTHROPIC_API_KEY" | g secrets versions add CHAT_ANTHROPIC_API_KEY --data-file - >/dev/null
+  fi
+fi
+if g secrets describe CHAT_ANTHROPIC_API_KEY >/dev/null 2>&1; then SERVER_SECRETS="$SERVER_SECRETS CHAT_ANTHROPIC_API_KEY"; fi
 # The runner gets GitHub tokens and its RUN_TOKEN from the server: no GH_APP_*
 # secrets, and no RUNNER_TOKEN (a shared bearer older runners used).
 RUNNER_SECRETS="$KEY_SECRET"
@@ -254,6 +266,10 @@ fi
 if [[ " $SERVER_SECRETS " == *" SPEND_REPORT_TOKEN "* ]]; then
   g run services update "$SERVICE" --region "$HUB_REGION" --update-secrets "$(mounts SPEND_REPORT_TOKEN)" \
     ${SPEND_REPORT_TO:+--update-env-vars "SPEND_REPORT_TO=$SPEND_REPORT_TO"} >/dev/null
+fi
+# ...or chatting, once its key is set...
+if [[ " $SERVER_SECRETS " == *" CHAT_ANTHROPIC_API_KEY "* ]]; then
+  g run services update "$SERVICE" --region "$HUB_REGION" --update-secrets "$(mounts CHAT_ANTHROPIC_API_KEY)" >/dev/null
 fi
 # ...and boards from before the hub's all-sites page lack STATS_TOKEN.
 if ! g run services describe "$SERVICE" --region "$HUB_REGION" --format json | grep -q STATS_TOKEN; then

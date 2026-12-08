@@ -33,7 +33,7 @@ func dbBoard(t *testing.T) (*Board, *stubGate) {
 	}
 	t.Cleanup(pool.Close)
 	if _, err := pool.Exec(ctx, `TRUNCATE members, items, responses, attachments, notifications, runs, signins RESTART IDENTITY CASCADE;
-		UPDATE settings SET spend_limit_usd = 20`); err != nil {
+		UPDATE settings SET spend_limit_usd = 20, chat_on = false, chat_model = '', agent_model = 'claude-sonnet-5-5'`); err != nil {
 		t.Fatal(err)
 	}
 	g := &stubGate{}

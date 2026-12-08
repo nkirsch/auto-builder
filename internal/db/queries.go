@@ -1037,17 +1037,18 @@ func SummaryItems(summary string) []int {
 	return ids
 }
 
-// RunCosts is the reported spend across runs.
+// RunCosts is the reported spend across runs and chats.
 type RunCosts struct {
 	Total, Last30Days float64
-	Runs              int // runs with a reported cost
+	Runs              int // runs with a reported cost (chats not counted)
 }
 
 func (s *Store) RunCosts(ctx context.Context) (RunCosts, error) {
 	var c RunCosts
 	err := s.Pool.QueryRow(ctx, `SELECT
-			coalesce(sum(cost_usd), 0)::float8,
-			coalesce(sum(cost_usd) FILTER (WHERE created_at > now() - interval '30 days'), 0)::float8,
+			coalesce(sum(cost_usd), 0)::float8 + (SELECT coalesce(sum(cost_usd), 0)::float8 FROM chat_messages),
+			coalesce(sum(cost_usd) FILTER (WHERE created_at > now() - interval '30 days'), 0)::float8 +
+				(SELECT coalesce(sum(cost_usd), 0)::float8 FROM chat_messages WHERE created_at > now() - interval '30 days'),
 			count(cost_usd)
 		FROM runs`).Scan(&c.Total, &c.Last30Days, &c.Runs)
 	return c, err
@@ -1056,7 +1057,8 @@ func (s *Store) RunCosts(ctx context.Context) (RunCosts, error) {
 // RunUsage is the agent cost and run time of runs created in [from, to),
 // for billing.
 func (s *Store) RunUsage(ctx context.Context, from, to time.Time) (usd float64, seconds int64, err error) {
-	err = s.Pool.QueryRow(ctx, `SELECT coalesce(sum(cost_usd), 0)::float8,
+	err = s.Pool.QueryRow(ctx, `SELECT coalesce(sum(cost_usd), 0)::float8 +
+				(SELECT coalesce(sum(cost_usd), 0)::float8 FROM chat_messages WHERE created_at >= $1 AND created_at < $2),
 			coalesce(sum(extract(epoch FROM finished_at - started_at)) FILTER (WHERE finished_at > started_at), 0)::bigint
 		FROM runs WHERE created_at >= $1 AND created_at < $2`, from, to).Scan(&usd, &seconds)
 	return usd, seconds, err
@@ -1139,7 +1141,8 @@ func (s *Store) GateState(ctx context.Context) (GateState, error) {
 				AND human_activity_at > coalesce((SELECT t FROM last_ok), '-infinity')),
 			EXISTS (SELECT 1 FROM items WHERE status = 'open' AND approved
 				AND (blocked = '' OR human_activity_at > blocked_at)),
-			(SELECT coalesce(sum(cost_usd), 0)::float8 FROM runs WHERE created_at > now() - interval '30 days'),
+			(SELECT coalesce(sum(cost_usd), 0)::float8 FROM runs WHERE created_at > now() - interval '30 days') +
+				(SELECT coalesce(sum(cost_usd), 0)::float8 FROM chat_messages WHERE created_at > now() - interval '30 days'),
 			(SELECT spend_limit_usd::float8 FROM settings)`).
 		Scan(&g.Active, &g.LastSuccess, &g.LastFailure, &g.Work, &g.NewActivity, &g.ApprovedOpen, &g.Spend30, &g.SpendLimit)
 	return g, err

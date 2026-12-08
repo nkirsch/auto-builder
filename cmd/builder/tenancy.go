@@ -18,6 +18,7 @@ import (
 
 	"github.com/nkirsch/auto-builder/internal/auth"
 	"github.com/nkirsch/auto-builder/internal/board"
+	"github.com/nkirsch/auto-builder/internal/chat"
 	"github.com/nkirsch/auto-builder/internal/db"
 	"github.com/nkirsch/auto-builder/internal/gate"
 	"github.com/nkirsch/auto-builder/internal/github"
@@ -108,6 +109,7 @@ func runTenancy(ctx context.Context, cfg config) error {
 // hub serves the tenant list, app creation and platform admin, and mounts
 // each tenant's board under its slug.
 type hub struct {
+	chat    *chat.Client // nil: no chat on the boards
 	seen    seenNoter
 	cfg     config
 	reg     *tenant.Registry
@@ -225,7 +227,7 @@ func newHub(ctx context.Context, cfg config, reg *tenant.Registry, storage store
 	if cfg.AppDomain != "" {
 		host = cfg.AppDomain
 	}
-	h := &hub{cfg: cfg, reg: reg, auth: a, storage: storage, host: host, launcher: gate.LogLauncher{}, ssoKey: ssoKey(cfg.SessionKey),
+	h := &hub{chat: chat.FromEnv(), cfg: cfg, reg: reg, auth: a, storage: storage, host: host, launcher: gate.LogLauncher{}, ssoKey: ssoKey(cfg.SessionKey),
 		provisioner: gate.LogLauncher{}, tenants: map[string]*tenantRT{}}
 	return h, h.parse()
 }
@@ -736,6 +738,9 @@ func (h *hub) tenantFor(ctx context.Context, slug string) (*tenantRT, error) {
 	}
 	if ta.CanMail() {
 		b.Mailer = ta
+	}
+	if h.chat != nil {
+		b.Chat = h.chat
 	}
 	if h.cfg.Version != "" {
 		b.SetVersion(h.cfg.Version)

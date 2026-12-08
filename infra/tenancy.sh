@@ -62,6 +62,9 @@ SPEND_PUBLIC=${SPEND_PUBLIC-}
 BILLING=${BILLING-}
 BILLING_TABLE=${BILLING_TABLE-}
 STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY-}
+# Anthropic API key for the boards' chat with Claude, stored in secret
+# $NAME-CHAT_ANTHROPIC_API_KEY; empty keeps the secret's (none: no chat).
+CHAT_ANTHROPIC_API_KEY=${CHAT_ANTHROPIC_API_KEY-}
 STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET-}
 
 g() { gcloud --project "$PROJECT" --quiet "$@"; }
@@ -158,7 +161,9 @@ fi
 HOME_MOUNT=$(g secrets describe "$NAME-HOME_HOST" >/dev/null 2>&1 && echo "HOME_HOST=$NAME-HOME_HOST" || true)
 SERVER_MOUNTS="$SERVER_MOUNTS $HOME_MOUNT"
 SPEND_MOUNTS=""
-for s in SPEND_REPORT_TOKEN SPEND_REPORTERS STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET; do
+# Optional server secrets: set from the env when given, mounted once they exist
+# (CHAT_ANTHROPIC_API_KEY turns on the boards' chat with Claude).
+for s in SPEND_REPORT_TOKEN SPEND_REPORTERS STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET CHAT_ANTHROPIC_API_KEY; do
   if [ -n "${!s}" ]; then
     if ! g secrets describe "$NAME-$s" >/dev/null 2>&1; then
       secret "$NAME-$s" "${!s}"

@@ -88,6 +88,16 @@
 <form method="post" action="{{base}}/admin/model" class="row">
   <select name="model" aria-label="Agent model">{{range .Data.Models}}<option value="{{.ID}}"{{if eq .ID $.Data.Model}} selected{{end}}>{{.Name}}: {{.Note}}</option>{{end}}</select><button class="secondary">Use this model</button>
 </form>
+<h2>Chat</h2>
+{{with .Data.Chat}}
+<form method="post" action="{{base}}/admin/chat" class="row">
+  <input type="hidden" name="on" value="{{not .On}}"><span>{{if .On}}Members can chat with Claude about the site and their asks; it counts toward the spend limit.{{else}}Chat with Claude is off.{{end}}{{if not .CanSwitch}} <span class="muted">(the hub's admins turn it on or off)</span>{{end}}</span>
+  {{if .CanSwitch}}<button class="secondary">{{if .On}}Turn off{{else}}Turn on{{end}}</button>{{end}}
+</form>
+<form method="post" action="{{base}}/admin/chat-model" class="row">
+  <select name="model" aria-label="Chat model"><option value=""{{if not .Model}} selected{{end}}>Same as the agent</option>{{range $.Data.Models}}<option value="{{.ID}}"{{if eq .ID $.Data.Chat.Model}} selected{{end}}>{{.Name}}</option>{{end}}</select><button class="secondary">Use for chat</button>
+</form>
+{{else}}<p class="muted">Chat with Claude needs a Claude credential on the server (<code>CHAT_ANTHROPIC_API_KEY</code>; see DESIGN.md "Chat").</p>{{end}}
 <h2>Workflows</h2>
 <form method="post" action="{{base}}/admin/workflows" class="row">
   {{if .Data.Workflows}}<input type="hidden" name="on" value="false"><span>The agent may change <code>.github/workflows/</code>, which control CI and deploys.</span><button class="secondary">Turn off</button>

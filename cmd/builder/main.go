@@ -18,6 +18,7 @@ import (
 
 	"github.com/nkirsch/auto-builder/internal/auth"
 	"github.com/nkirsch/auto-builder/internal/board"
+	"github.com/nkirsch/auto-builder/internal/chat"
 	"github.com/nkirsch/auto-builder/internal/db"
 	"github.com/nkirsch/auto-builder/internal/gate"
 	"github.com/nkirsch/auto-builder/internal/github"
@@ -302,6 +303,9 @@ func run() error {
 	}
 	if a.CanMail() {
 		b.Mailer = a
+	}
+	if c := chat.FromEnv(); c != nil {
+		b.Chat = c
 	}
 	g.Ship = &gate.Shipper{Store: st, GitHub: gh, Repo: cfg.Repo, GitSHA: cfg.GitSHA, Reply: b.BotReply}
 	if app != nil && cfg.Releases {

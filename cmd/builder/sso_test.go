@@ -67,6 +67,9 @@ func TestAppSignIn(t *testing.T) {
 	// Signed out, the hub signs them in first.
 	if w := get("", authorize); w.Code != 302 || !strings.HasPrefix(w.Header().Get("Location"), "/auth/login?next=%2Fsso%2Fauthorize") {
 		t.Fatalf("signed out: %d %s", w.Code, w.Header().Get("Location"))
+	} else if page := get("", "https://hub.example"+w.Header().Get("Location")).Body.String(); !strings.Contains(page, "<h1>Sign in</h1>") ||
+		strings.Contains(page, ">hub.example<") || strings.Contains(page, "· hub.example") || strings.Contains(page, "auto-builder") || strings.Contains(page, "Claude") || strings.Contains(page, "icon.svg") {
+		t.Fatalf("app sign-in page says something about the hub:\n%s", page)
 	}
 	w = get("nick@example.org", authorize)
 	back, _ := url.Parse(w.Header().Get("Location"))

@@ -864,7 +864,14 @@ func (h *hub) login(w http.ResponseWriter, r *http.Request) {
 	}
 	data := map[string]any{"Next": next, "GitHub": h.auth.GitHub(), "Google": h.auth.Google(), "Apple": h.auth.Apple(), "AppleHelp": auth.AppleShareHint}
 	if strings.HasPrefix(next, "/sso/authorize") {
-		data["Plain"] = true // signing in for one of the hub's apps
+		data["Plain"] = true // signing in for one of the hub's apps: name only that app
+		if u, err := url.Parse(next); err == nil {
+			if slug := u.Query().Get("client_id"); tenant.WellFormed(slug) {
+				if t, err := h.reg.Tenant(r.Context(), slug); err == nil && t.Live() {
+					data["App"] = t.Name
+				}
+			}
+		}
 	} else {
 		data["TotalSpend"] = h.publicSpend(r.Context())
 	}

@@ -212,7 +212,7 @@ The hub is an OpenID Connect provider with issuer `https://auth.<APP_DOMAIN>`
   (`<slug>.<APP_DOMAIN>`), for a live app.
 - No consent page: apps on the hub are the platform's own. Someone already
   signed in to the hub comes straight back; otherwise the hub's sign-in page
-  comes first, plain: "Sign in" and the buttons, with nothing about the hub
+  comes first, plain: "Sign in to <app's name>" and the buttons, with nothing about the hub
   (no name, icon, description, spend, nav or footer). The app decides who it lets in (an email allowlist, say);
   being signed in isn't being a member of its board.
 - Endpoints on the issuer: `/.well-known/openid-configuration`, `/authorize`

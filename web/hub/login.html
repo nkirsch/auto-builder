@@ -1,6 +1,6 @@
 {{define "content"}}
 <section class="signin">
-  {{if .Plain}}<h1>Sign in</h1>{{else}}<img src="/static/icon.svg" alt="" width="72" height="72">
+  {{if .Plain}}<h1>Sign in{{with .Data.App}} to {{.}}{{end}}</h1>{{else}}<img src="/static/icon.svg" alt="" width="72" height="72">
   <h1>{{.Site}}</h1>
   <p class="muted">One board per app. Members file asks, the app's admin approves them, and an unattended Claude Code agent builds each one into a pull request that ships when CI passes.</p>{{end}}
   {{if .Data.Google}}<a class="button" href="/auth/google?next={{.Data.Next}}">Sign in with Google</a>{{end}}

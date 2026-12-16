@@ -826,6 +826,7 @@ type hubPage struct {
 	Version, Repo                  string // footer: release name and the code's repo
 	MeLogin                        string // the viewer's platform admin login, if any
 	Admin                          bool
+	Plain                          bool              // sign-in for an app: nothing about the hub
 	Names                          map[string]string // signed-in identities to names, for who
 	Data                           any
 }
@@ -846,6 +847,9 @@ func (h *hub) render(w http.ResponseWriter, r *http.Request, name, title string,
 	}
 	p := hubPage{Title: title, Site: h.host, Me: me, Admin: me != "" && admin.Login != "", MeLogin: admin.Login, CanCreate: canCreate, Names: names,
 		Flash: r.URL.Query().Get("flash"), GitSHA: h.cfg.GitSHA, Feedback: h.cfg.FeedbackURL, Version: h.cfg.Version, Repo: h.cfg.Repo, Data: data}
+	if m, ok := data.(map[string]any); ok {
+		p.Plain, _ = m["Plain"].(bool)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.tmpl[name].ExecuteTemplate(w, "layout", p); err != nil {
 		slog.Error("render", "page", name, "err", err)
@@ -858,7 +862,20 @@ func (h *hub) login(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, next, http.StatusFound)
 		return
 	}
-	h.render(w, r, "login", "Sign in", map[string]any{"Next": next, "GitHub": h.auth.GitHub(), "Google": h.auth.Google(), "Apple": h.auth.Apple(), "AppleHelp": auth.AppleShareHint, "TotalSpend": h.publicSpend(r.Context())})
+	data := map[string]any{"Next": next, "GitHub": h.auth.GitHub(), "Google": h.auth.Google(), "Apple": h.auth.Apple(), "AppleHelp": auth.AppleShareHint}
+	if strings.HasPrefix(next, "/sso/authorize") {
+		data["Plain"] = true // signing in for one of the hub's apps: name only that app
+		if u, err := url.Parse(next); err == nil {
+			if slug := u.Query().Get("client_id"); tenant.WellFormed(slug) {
+				if t, err := h.reg.Tenant(r.Context(), slug); err == nil && t.Live() {
+					data["App"] = t.Name
+				}
+			}
+		}
+	} else {
+		data["TotalSpend"] = h.publicSpend(r.Context())
+	}
+	h.render(w, r, "login", "Sign in", data)
 }
 
 func (h *hub) signedIn(next http.HandlerFunc) http.HandlerFunc {

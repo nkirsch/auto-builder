@@ -27,7 +27,7 @@ func TestAppSignIn(t *testing.T) {
 	ctx := context.Background()
 	h := testHub(t)
 	srv := h.routes()
-	if err := h.reg.Create(ctx, tenant.Tenant{Slug: "www", Repo: "kirsch/www", CreatedBy: "nkirsch", Existing: true}); err != nil {
+	if err := h.reg.Create(ctx, tenant.Tenant{Slug: "www", Name: "Family site", Repo: "kirsch/www", CreatedBy: "nkirsch", Existing: true}); err != nil {
 		t.Fatal(err)
 	}
 	// The issuer is auth.<APP_DOMAIN>; the app derives it and its client ID from its own URL.
@@ -67,6 +67,9 @@ func TestAppSignIn(t *testing.T) {
 	// Signed out, the hub signs them in first.
 	if w := get("", authorize); w.Code != 302 || !strings.HasPrefix(w.Header().Get("Location"), "/auth/login?next=%2Fsso%2Fauthorize") {
 		t.Fatalf("signed out: %d %s", w.Code, w.Header().Get("Location"))
+	} else if page := get("", "https://hub.example"+w.Header().Get("Location")).Body.String(); !strings.Contains(page, "<h1>Sign in to Family site</h1>") ||
+		strings.Contains(page, ">hub.example<") || strings.Contains(page, "· hub.example") || strings.Contains(page, "auto-builder") || strings.Contains(page, "Claude") || strings.Contains(page, "icon.svg") {
+		t.Fatalf("app sign-in page says something about the hub:\n%s", page)
 	}
 	w = get("nick@example.org", authorize)
 	back, _ := url.Parse(w.Header().Get("Location"))

@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>{{.Title}} · {{.Site}}</title>
+{{if .Plain}}<title>{{.Title}}{{with .Data.App}} to {{.}}{{end}}</title>
+<link rel="stylesheet" href="/static/style.css{{with .GitSHA}}?v={{short .}}{{end}}">
+{{else}}<title>{{.Title}} · {{.Site}}</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css{{with .GitSHA}}?v={{short .}}{{end}}">
-<link rel="stylesheet" href="/static/brand.css{{with .GitSHA}}?v={{short .}}{{end}}">
+<link rel="stylesheet" href="/static/brand.css{{with .GitSHA}}?v={{short .}}{{end}}">{{end}}
 </head>
 <body>
-<header>
+{{if not .Plain}}<header>
   <nav>
     <a href="/" class="brand">{{.Site}}</a>
     {{if .Me}}<a href="/">Apps</a>
@@ -28,11 +30,11 @@
       <form method="post" action="/auth/logout"><button class="small">Sign out</button></form>
     </details>{{end}}
   </nav>
-</header>
+</header>{{end}}
 <main>
 {{with .Flash}}<p class="flash">{{.}}</p>{{end}}
 {{template "content" .}}
 </main>
-<footer>auto-builder {{if and .Version .Repo}}<a href="https://github.com/{{.Repo}}/tree/{{.Version}}">{{.Version}}</a> · {{end}}{{with .GitSHA}}{{if $.Repo}}<a href="https://github.com/{{$.Repo}}/commit/{{.}}" title="{{.}}">{{short .}}</a>{{else}}{{short .}}{{end}}{{end}}</footer>
+{{if not .Plain}}<footer>auto-builder {{if and .Version .Repo}}<a href="https://github.com/{{.Repo}}/tree/{{.Version}}">{{.Version}}</a> · {{end}}{{with .GitSHA}}{{if $.Repo}}<a href="https://github.com/{{$.Repo}}/commit/{{.}}" title="{{.}}">{{short .}}</a>{{else}}{{short .}}{{end}}{{end}}</footer>{{end}}
 </body>
 </html>{{end}}

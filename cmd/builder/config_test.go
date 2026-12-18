@@ -55,3 +55,17 @@ func TestLoadConfigGitHubSignIn(t *testing.T) {
 		t.Error("GITHUB_SIGN_IN=on dropped GitHub")
 	}
 }
+
+func TestLoadConfigVisitorCookie(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x")
+	for env, want := range map[string]string{"": visitorOff, "off": visitorOff, "domain": visitorDomain, "host": visitorHost} {
+		t.Setenv("VISITOR_COOKIE", env)
+		if cfg, err := loadConfig(); err != nil || cfg.VisitorCookie != want {
+			t.Errorf("VISITOR_COOKIE=%q: %q, %v; want %q", env, cfg.VisitorCookie, err, want)
+		}
+	}
+	t.Setenv("VISITOR_COOKIE", "example.org")
+	if _, err := loadConfig(); err == nil {
+		t.Error("VISITOR_COOKIE=example.org accepted")
+	}
+}

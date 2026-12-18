@@ -11,7 +11,8 @@ without conflicts.
 GCP project `nkirsch-auto-builder`, region `us-central1`, host
 `builder.extreme.org`. `BASE_URL` has no path, so the board is at `/` and the
 site isn't served. `DEPLOY_ON=release`: a merge doesn't deploy; publishing a
-release does.
+release does. `VISITOR_COOKIE=host`: the visitor cookie stays on the
+board's own host.
 
 Claude auth: `builder-runner` uses Workload Identity Federation (rule
 `auto-builder-runner-rule`); its job env carries the rule's `ANTHROPIC_*` IDs,

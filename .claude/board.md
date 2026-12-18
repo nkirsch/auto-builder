@@ -11,7 +11,7 @@ CI; the server marks items shipped once its own `GIT_SHA` contains the merge.
 ## Layout
 
 - `cmd/builder` — server: board UI, `/mcp`, runner API, `/api/gate/tick`, `/health` under `BASE_URL`'s path; the static site from `SITE_DIR` at every other path (`site.go`); with `TENANCY=on`, the multi-tenant hub (`tenancy.go`, pages in `web/hub/`) mounting each tenant's board at `/<slug>/`
-- `cmd/builder/visitor.go` — the hub's outermost handler: a browser's page request (GET accepting `text/html`, not `/health`) on `nick.org` / `*.nick.org` gets the shared visitor cookie `nick_v` (`Domain=nick.org`, 12 hex, 400 days) if it has none and a JSON `visitor` line on stdout, which whois.nick.org reads; none with a `notrack=1` cookie. Inert on every other host, so hubs outside nick.org (extreme.org, builder.extreme.org, iterate.kirsch.org) set and log nothing
+- `cmd/builder/visitor.go` — the server's outermost handler, for `VISITOR_COOKIE` (`app.defaults.env`: `off`, the default, does nothing): a browser's page request (GET accepting `text/html`, not `/health`, no `notrack=1` cookie) gets a visitor ID if it has none (12 hex, HttpOnly, Secure, SameSite=Lax, 400 days) and a JSON `visitor` line on stdout (`v`, `new`, `ip`, `ua`, `host`, `path`). The cookie is named for the request host's site domain, its last two labels: `iterate.example.org` → `example_v`; IP addresses and one-label hosts get none. `domain` sets it with `Domain=<site domain>`, shared with that domain's other sites; `host` sets it host-only. Two labels are wrong under a suffix like `co.uk`: such a hub uses `host`
 - `cmd/provision` — multi-tenant mode's provision job: one app's repo, accounts, service, domain (`gcloud` + the App)
 - `cmd/hub` — CLI over hubs' tenant API (bearer `ADMIN_TOKEN`): `hub` (`/admin/hubs` in a terminal), `hub add [-run] BOARD TITLE [BODY]`, `hub run BOARD`; hubs from `~/.config/hub/hubs` (`go install ./cmd/hub`)
 - `cmd/runner` — job entrypoint: claim → App token → clone → `claude -p /build-board` → finish (installs `commands.go`'s embedded `/build-board` when the repo has none)
@@ -29,7 +29,7 @@ CI; the server marks items shipped once its own `GIT_SHA` contains the merge.
 - `web/` — embedded templates + CSS (no JS build); branding only in `templates/brand.html` + `static/brand.css`
 - `.claude/commands/build-board.md` — the agent's instructions; `.claude/site.md` — the per-site part
 - `config.toml`, `layouts/`, … — the Hugo site served at `/` when `BASE_URL` has a path
-- `app.defaults.env` — every per-site setting with upstream's value (name, URL, Hugo version, `SERVE_SITE`, `DEPLOY_ON` push/release/none, `ISSUE_SYNC`, local Postgres); `app.env` — this site's overrides. Read by `board.mk` and the workflows
+- `app.defaults.env` — every per-site setting with upstream's value (name, URL, Hugo version, `SERVE_SITE`, `DEPLOY_ON` push/release/none, `ISSUE_SYNC`, `VISITOR_COOKIE`, local Postgres); `app.env` — this site's overrides. Read by `board.mk` and the workflows
 - `board.mk` — board make targets; a site's `Makefile` includes it
 - `infra/bootstrap.sh` — idempotent GCP + GitHub setup; `infra/tenancy.sh` — the same for multi-tenant mode's platform
 - `TENANCY.md` — multi-tenant mode (off unless `TENANCY=on`), deployed by `extreme-dot-org/extreme`

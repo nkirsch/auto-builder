@@ -92,7 +92,7 @@ func runTenancy(ctx context.Context, cfg config) error {
 			return fmt.Errorf("billing: %w", err)
 		}
 	}
-	srv := &http.Server{Addr: ":" + cfg.Port, Handler: withVisitor(logRequests(h.routes(), h.auth.SignedIn)), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: withVisitor(cfg.VisitorCookie, logRequests(h.routes(), h.auth.SignedIn)), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

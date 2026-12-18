@@ -50,6 +50,7 @@ type config struct {
 	AppleClientID, AppleTeamID, AppleKeyID, AppleKey string
 	GitHubLinkOnly                                   bool     // GITHUB_SIGN_IN=off: the GitHub app only connects members' accounts
 	RedirectHosts                                    []string // old hosts that 308 to BASE_URL's
+	VisitorCookie                                    string   // VISITOR_COOKIE: off, domain or host (visitor.go)
 
 	Tenancy      bool   // TENANCY=on: multi-tenant mode (TENANCY.md)
 	TenantOrg    string // multi mode: GitHub org holding the apps' repos
@@ -163,6 +164,11 @@ func loadConfig() (config, error) {
 	c.SpendPublic = env("SPEND_PUBLIC", "") == "on"
 	c.CreatorsFrom = strings.FieldsFunc(env("CREATORS_FROM", ""), func(r rune) bool { return r == ',' || r == ' ' })
 	c.CreateAppURL = env("CREATE_APP_URL", "")
+	switch c.VisitorCookie = env("VISITOR_COOKIE", visitorOff); c.VisitorCookie {
+	case visitorOff, visitorDomain, visitorHost:
+	default:
+		return c, fmt.Errorf("VISITOR_COOKIE: %q is not off, domain or host", c.VisitorCookie)
+	}
 	c.Billing = env("BILLING", "off") == "on"
 	c.BillingTable = env("BILLING_TABLE", "")
 	c.BillingProject = env("BILLING_PROJECT", strings.SplitN(c.BillingTable, ".", 2)[0])
@@ -362,7 +368,7 @@ func run() error {
 	var seen seenNoter
 	handler = seen.wrap(handler, a.SignedIn, s.recordSeen)
 	handler = redirectHosts(cfg.BaseURL, cfg.RedirectHosts, handler)
-	srv := &http.Server{Addr: ":" + cfg.Port, Handler: logRequests(handler, a.SignedIn), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: withVisitor(cfg.VisitorCookie, logRequests(handler, a.SignedIn)), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

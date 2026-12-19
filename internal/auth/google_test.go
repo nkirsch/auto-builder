@@ -103,6 +103,9 @@ func TestGoogleSignInByEmail(t *testing.T) {
 		if c.login != "" && w.Header().Get("Location") != "/items/1" {
 			t.Errorf("redirect %q", w.Header().Get("Location"))
 		}
+		if c.code == http.StatusForbidden {
+			refusedPlainly(t, c.email, w.Body.String())
+		}
 	}
 	m, _ := st.Member(ctx, "juniper")
 	if m.Name != "Juniper" || m.LastSeen == nil {
@@ -131,6 +134,9 @@ func TestGitHubSignInRefusedForEmailMember(t *testing.T) {
 		}
 		if want == http.StatusForbidden && sessionLogin(a, w) != "" {
 			t.Errorf("%s: session issued", login)
+		}
+		if want == http.StatusForbidden {
+			refusedPlainly(t, login, w.Body.String())
 		}
 	}
 }

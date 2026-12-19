@@ -107,8 +107,8 @@ func TestHubTenants(t *testing.T) {
 	check(do(h, srv, "nick@example.org", "GET", "/alpha/", nil), 200, "", `href="/alpha/items/new"`)
 	check(do(h, srv, "nick@example.org", "GET", "/alpha/", nil), 200, "", `<a href="https://alpha.hub.example">Site</a>`)
 	check(do(h, srv, "", "GET", "/alpha/auth/login", nil), 200, "", "<h1>Alpha</h1>")
-	check(do(h, srv, "nkirsch", "GET", "/alpha/", nil), 403, "", "signs in with Google")
-	check(do(h, srv, "mallory", "GET", "/alpha/", nil), 403, "", "not a member")
+	check(do(h, srv, "nkirsch", "GET", "/alpha/", nil), 403, "", "You're not authorized.")
+	check(do(h, srv, "mallory", "GET", "/alpha/", nil), 403, "", "You're not authorized.")
 	check(do(h, srv, "", "GET", "/alpha/items/1", nil), 302, "/alpha/auth/login?next=%2Fitems%2F1", "")
 	check(do(h, srv, "", "GET", "/alpha", nil), 301, "/alpha/", "")
 	check(do(h, srv, "", "GET", "/nobody/", nil), 404, "", "")
@@ -126,7 +126,7 @@ func TestHubTenants(t *testing.T) {
 	}
 	check(do(h, srv, "bob", "POST", "/alpha/items", url.Values{"title": {"Dark mode"}, "body": {"please"}}), 303, "/alpha/items/2", "")
 	check(do(h, srv, "bob", "GET", "/alpha/items/2", nil), 200, "", "Dark mode")
-	check(do(h, srv, "bob", "GET", "/beta/", nil), 403, "", "not a member")
+	check(do(h, srv, "bob", "GET", "/beta/", nil), 403, "", "You're not authorized.")
 	// The app's traffic is for board admins; the test hub has no log project.
 	check(do(h, srv, "bob", "GET", "/alpha/logs", nil), 403, "", "")
 	check(do(h, srv, "nick@example.org", "GET", "/alpha/logs", nil), 303, "/alpha/?m=Logs+start+once+this+app+is+live", "")

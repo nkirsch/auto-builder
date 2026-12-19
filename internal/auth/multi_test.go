@@ -111,6 +111,9 @@ func TestMultiRequire(t *testing.T) {
 		if got != want {
 			t.Errorf("%q: %s, want %s", identity, got, want)
 		}
+		if w.Code == http.StatusForbidden {
+			refusedPlainly(t, identity, w.Body.String())
+		}
 	}
 	if m, _ := st.Member(ctx, "octocat"); m.Name != "Octo" || m.LastSeen == nil {
 		t.Errorf("member not touched from the profile: %+v", m)

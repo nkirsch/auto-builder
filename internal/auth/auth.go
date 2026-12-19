@@ -194,14 +194,6 @@ func (a *Auth) cookie() string {
 
 var errGoogleOnly = errors.New("signs in with an email address")
 
-// byEmail names how a member with an email signs in.
-func (a *Auth) byEmail() string {
-	if a.Apple() {
-		return "Google or Apple"
-	}
-	return "Google"
-}
-
 // member resolves the session's identity on this board. In multi mode an
 // address is a Google sign-in and anything else a GitHub login.
 func (a *Auth) member(ctx context.Context, identity string) (db.Member, error) {
@@ -271,13 +263,11 @@ func (a *Auth) Require(next http.Handler) http.Handler {
 		m, err := a.member(r.Context(), login)
 		a.recordFirstVisit(r, login, err)
 		if errors.Is(err, db.ErrNotFound) {
-			w.WriteHeader(http.StatusForbidden)
-			fmt.Fprintf(w, "%s is not a member of this board. Ask the admin to add you.\n", login)
+			notAuthorized(w)
 			return
 		}
 		if errors.Is(err, errGoogleOnly) {
-			w.WriteHeader(http.StatusForbidden)
-			fmt.Fprintf(w, "%s signs in with %s.\n", login, a.byEmail())
+			notAuthorized(w)
 			return
 		}
 		if err != nil {
@@ -290,6 +280,16 @@ func (a *Auth) Require(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(WithMember(r.Context(), m)))
 	})
+}
+
+// signInFailed is all a sign-in that expired or was tampered with is told.
+const signInFailed = "Sign-in failed. Try again."
+
+// notAuthorized turns away someone the board doesn't know, or who signed in
+// the wrong way. It names neither them nor the board, and suggests nothing:
+// the sign-in record keeps who and why.
+func notAuthorized(w http.ResponseWriter) {
+	http.Error(w, "You're not authorized.", http.StatusForbidden)
 }
 
 // RequireAdmin wraps Require and rejects non-admins.
@@ -527,13 +527,13 @@ func (a *Auth) checkLinkState(w http.ResponseWriter, r *http.Request, provider s
 	c, err := r.Cookie(stateCookie)
 	if err != nil {
 		a.record(r, provider, "", db.SignInStateMissed, "")
-		http.Error(w, "sign-in expired; try again", http.StatusBadRequest)
+		http.Error(w, signInFailed, http.StatusBadRequest)
 		return "", false, false
 	}
 	state, next, _ := strings.Cut(c.Value, "|")
 	if subtle.ConstantTimeCompare([]byte(state), []byte(r.FormValue("state"))) != 1 {
 		a.record(r, provider, "", db.SignInStateBad, next)
-		http.Error(w, "bad sign-in state; try again", http.StatusBadRequest)
+		http.Error(w, signInFailed, http.StatusBadRequest)
 		return "", false, false
 	}
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Path: a.authPath, MaxAge: -1})
@@ -597,8 +597,7 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 	m, err := a.store.Member(r.Context(), user.Login)
 	if err == nil && !m.GitHubSignIn() {
 		a.record(r, "github", user.Login, db.SignInGoogleOnly, next)
-		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprintf(w, "%s signs in with %s.\n", user.Login, a.byEmail())
+		notAuthorized(w)
 		return
 	}
 	// A non-member gets a session too, and Require turns them away.
@@ -653,8 +652,7 @@ func (a *Auth) emailSignIn(w http.ResponseWriter, r *http.Request, provider, ema
 	m, err := a.store.MemberByEmail(r.Context(), email)
 	if errors.Is(err, db.ErrNotFound) {
 		a.record(r, provider, email, db.SignInNotMember, next)
-		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprintf(w, "%s is not a member of this board. Ask the admin to add you.\n", email)
+		notAuthorized(w)
 		return
 	}
 	if err != nil {

@@ -182,7 +182,7 @@ table.members td:last-child input { min-width: 0; width: 12em; flex: 0 1 auto; }
   table.members td:last-child input { flex: 1; width: auto; }
 }
 
-/* Chat with Claude */
+/* Chat */
 .chat-head h1 { margin-bottom: 0; }
 .chat-log { display: grid; gap: 10px; margin: 16px 0; }
 .msg { display: grid; gap: 6px; max-width: 85%; }
@@ -201,5 +201,5 @@ table.members td:last-child input { min-width: 0; width: 12em; flex: 0 1 auto; }
 .chat-list ul { list-style: none; padding: 0; }
 .chat-list li { display: flex; gap: 8px; margin: 4px 0; }
 .chat-list li a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ask-claude { margin: 16px 0; }
+.ask-chat { margin: 16px 0; }
 @media (max-width: 600px) { .msg { max-width: 100%; } }

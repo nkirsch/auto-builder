@@ -2,11 +2,11 @@
 {{$me := .Me}}
 {{with .Data}}{{$c := .Chat}}
 <div class="chat-head row">
-  <h1>Chat with Claude</h1>
+  <h1>Chat with {{assistant}}</h1>
   <span class="spacer"></span>
   <a href="{{base}}/chat?new=1{{with $c.ItemID}}&amp;item={{.}}{{end}}" class="button secondary">New chat</a>
 </div>
-<p class="hint">{{with $c.ItemID}}About <a href="{{base}}/items/{{.}}">#{{.}} {{$c.ItemTitle}}</a>. {{else}}About your site and board. {{end}}Claude can read the site's code and every item, and draft asks or replies for you to post. Only you see this chat.</p>
+<p class="hint">{{with $c.ItemID}}About <a href="{{base}}/items/{{.}}">#{{.}} {{$c.ItemTitle}}</a>. {{else}}About your site and board. {{end}}{{assistant}} can read the site's code and every item, and draft asks or replies for you to post. Only you see this chat.</p>
 
 <div class="chat-log">
 {{range .Messages}}
@@ -43,8 +43,8 @@
 
 <form method="post" action="{{base}}/chat" class="stack chat-send" id="chat-send">
   {{if $c.ID}}<input type="hidden" name="chat" value="{{$c.ID}}">{{else}}<input type="hidden" name="new" value="1">{{with $c.ItemID}}<input type="hidden" name="item" value="{{.}}">{{end}}{{end}}
-  <textarea name="body" rows="3" maxlength="10000" placeholder="Message Claude…" required autofocus></textarea>
-  <div class="row"><span class="hint thinking">Claude is thinking… this can take a little while.</span><span class="spacer"></span><button>Send</button></div>
+  <textarea name="body" rows="3" maxlength="10000" placeholder="Message {{assistant}}…" required autofocus></textarea>
+  <div class="row"><span class="hint thinking">{{assistant}} is thinking… this can take a little while.</span><span class="spacer"></span><button>Send</button></div>
 </form>
 <script>
 (function () {

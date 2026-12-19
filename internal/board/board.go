@@ -132,6 +132,8 @@ type Board struct {
 	Slug    string
 	// Chat, when set, offers members a chat with Claude about the board and its items.
 	Chat Chatter
+	// Assistant is what pages call Claude (ASSISTANT_NAME).
+	Assistant Assistant
 	// LinkKey, when set, signs attachment links that work without signing in
 	// (AttachmentURL), for the items' GitHub issues.
 	LinkKey []byte
@@ -267,7 +269,7 @@ func (b *Board) parse() error {
 		return err
 	}
 	for _, p := range pages {
-		t, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"base": b.prefix, "invite": b.invite}).ParseFS(web.FS, "templates/layout.html", "templates/brand.html", "templates/"+p)
+		t, err := template.New("").Funcs(funcs).Funcs(b.Assistant.Funcs()).Funcs(template.FuncMap{"base": b.prefix, "invite": b.invite}).ParseFS(web.FS, "templates/layout.html", "templates/brand.html", "templates/"+p)
 		if err != nil {
 			return fmt.Errorf("template %s: %w", p, err)
 		}
@@ -1218,7 +1220,7 @@ func (b *Board) setUpstreamSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *Board) setAgentModel(w http.ResponseWriter, r *http.Request) {
-	model := r.FormValue("model")
+	model := FullModel(r.FormValue("model"))
 	if err := b.Store.SetAgentModel(r.Context(), model); err != nil {
 		redirect(w, r, "/admin", "Pick one of the listed models")
 		return

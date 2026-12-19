@@ -248,7 +248,7 @@ func (h *hub) parse() error {
 				}
 				return strconv.FormatFloat(*p, 'f', -1, 64)
 			},
-		}).ParseFS(web.FS, "hub/layout.html", "hub/"+p+".html")
+		}).Funcs(h.cfg.Assistant.Funcs()).ParseFS(web.FS, "hub/layout.html", "hub/"+p+".html")
 		if err != nil {
 			return fmt.Errorf("hub template %s: %w", p, err)
 		}
@@ -697,6 +697,7 @@ func (h *hub) tenantFor(ctx context.Context, slug string) (*tenantRT, error) {
 		BotLogin: h.cfg.BotLogin, GitSHA: h.cfg.GitSHA, Repo: t.Repo, CodeRepo: h.cfg.Repo, GitHub: gh,
 		Name: t.Name, SiteURL: h.appURL(slug), Releases: h.cfg.Releases, Traffic: h.cfg.LogProject != "", Visitors: h.cfg.LogProject != "",
 		Platform: hubPlatform{h, slug}, Deployed: deployed, HubLimits: true, SignIns: h.reg, Slug: slug,
+		Assistant: h.cfg.Assistant,
 		HubAdmin: func(r *http.Request) bool {
 			_, err := h.reg.PlatformAdmin(r.Context(), h.auth.SignedIn(r))
 			return err == nil
@@ -872,8 +873,6 @@ func (h *hub) login(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	} else {
-		data["TotalSpend"] = h.publicSpend(r.Context())
 	}
 	h.render(w, r, "login", "Sign in", data)
 }

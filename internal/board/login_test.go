@@ -166,3 +166,15 @@ func TestExcerpt(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// The sign-in page says who it's for, and doesn't invite asking to be added.
+func TestLoginPageHint(t *testing.T) {
+	b := loginBoard(t, "https://builder.example", "")
+	w := httptest.NewRecorder()
+	b.login(w, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+	body := w.Body.String()
+	if strings.Count(body, "Authorized users only.") != 1 || strings.Contains(strings.ToLower(body), "ask the admin") ||
+		strings.Contains(body, "pull request that ships") {
+		t.Errorf("sign-in page:\n%s", body)
+	}
+}

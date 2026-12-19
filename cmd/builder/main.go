@@ -48,9 +48,10 @@ type config struct {
 	GoogleClientID, GoogleClientSecret string
 	// Sign in with Apple: Services ID, team ID, key ID, .p8 key.
 	AppleClientID, AppleTeamID, AppleKeyID, AppleKey string
-	GitHubLinkOnly                                   bool     // GITHUB_SIGN_IN=off: the GitHub app only connects members' accounts
-	RedirectHosts                                    []string // old hosts that 308 to BASE_URL's
-	VisitorCookie                                    string   // VISITOR_COOKIE: off, domain or host (visitor.go)
+	GitHubLinkOnly                                   bool            // GITHUB_SIGN_IN=off: the GitHub app only connects members' accounts
+	RedirectHosts                                    []string        // old hosts that 308 to BASE_URL's
+	VisitorCookie                                    string          // VISITOR_COOKIE: off, domain or host (visitor.go)
+	Assistant                                        board.Assistant // ASSISTANT_NAME: what pages call Claude
 
 	Tenancy      bool   // TENANCY=on: multi-tenant mode (TENANCY.md)
 	TenantOrg    string // multi mode: GitHub org holding the apps' repos
@@ -164,6 +165,7 @@ func loadConfig() (config, error) {
 	c.SpendPublic = env("SPEND_PUBLIC", "") == "on"
 	c.CreatorsFrom = strings.FieldsFunc(env("CREATORS_FROM", ""), func(r rune) bool { return r == ',' || r == ' ' })
 	c.CreateAppURL = env("CREATE_APP_URL", "")
+	c.Assistant = board.Assistant(env("ASSISTANT_NAME", board.DefaultAssistant))
 	switch c.VisitorCookie = env("VISITOR_COOKIE", visitorOff); c.VisitorCookie {
 	case visitorOff, visitorDomain, visitorHost:
 	default:
@@ -306,6 +308,7 @@ func run() error {
 		Push: push, Quiet: cfg.Quiet,
 		BaseURL: cfg.BaseURL, BotLogin: cfg.BotLogin, GitSHA: cfg.GitSHA, Repo: cfg.Repo,
 		GitHub: gh, Releases: cfg.Releases, CreateAppURL: cfg.CreateAppURL, Traffic: cfg.SiteDir != "",
+		Assistant: cfg.Assistant,
 	}
 	if a.CanMail() {
 		b.Mailer = a
@@ -470,6 +473,9 @@ func (s *server) claim(w http.ResponseWriter, r *http.Request) {
 	}
 	if model, err := s.store.AgentModel(r.Context()); err == nil {
 		resp["model"] = model
+	}
+	if !s.cfg.Assistant.Default() {
+		resp["assistant"] = s.cfg.Assistant.Name()
 	}
 	// An upstream run merges upstream instead of running the agent.
 	if run, err := s.store.Run(r.Context(), id); err == nil && run.Trigger == "upstream" && s.cfg.Upstream != "" {

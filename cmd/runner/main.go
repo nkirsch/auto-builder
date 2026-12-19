@@ -134,17 +134,23 @@ func build(ctx context.Context, cfg config, api *api, claim claimResp, log io.Wr
 	} else if fed != nil {
 		agentEnv = append(withoutAPIKey(agentEnv), fed...)
 	}
-	err = runCmd(actx, repoDir, agentEnv, log, append([]string{"claude"}, agentArgs(mcpConfig, claim.Model)...)...)
+	err = runCmd(actx, repoDir, agentEnv, log, append([]string{"claude"}, agentArgs(mcpConfig, claim.Model, claim.Assistant)...)...)
 	if actx.Err() == context.DeadlineExceeded {
 		return fmt.Errorf("agent timed out after %s", agentTimeout)
 	}
 	return err
 }
 
-// agentArgs runs /build-board unattended, on model when the board picked one.
-func agentArgs(mcpConfig, model string) []string {
+// agentArgs runs /build-board unattended, on model when the board picked
+// one. assistant, a board's own name for the agent, drops the agent's
+// attribution lines from commits and PRs and has it write under that name.
+func agentArgs(mcpConfig, model, assistant string) []string {
 	args := []string{"-p", "/build-board", "--dangerously-skip-permissions", "--mcp-config", mcpConfig,
 		"--output-format", "stream-json", "--verbose"}
+	if assistant != "" {
+		args = append(args, "--settings", `{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}`,
+			"--append-system-prompt", fmt.Sprintf(agentNaming, assistant))
+	}
 	if model != "" {
 		args = append(args, "--model", model)
 	}
@@ -354,6 +360,9 @@ type api struct {
 	client      *http.Client
 }
 
+// agentNaming tells the agent what a renamed assistant's board calls it.
+const agentNaming = `This board calls you %[1]q. In everything people read (replies on items, pull request titles and bodies, commit messages, release notes, and the site's own pages and text) refer to yourself as %[1]q or "the agent", and don't name the model you run on, its maker or the tool running you. Add no co-author trailer and no "Generated with" line to commits or pull requests. Never claim to be human or deny being an AI. File and directory names (CLAUDE.md, .claude/) stay as they are.`
+
 type claimResp struct {
 	RunID     int    `json:"run_id"`
 	Repo      string `json:"repo"`
@@ -361,6 +370,7 @@ type claimResp struct {
 	Upstream  string `json:"upstream"`  // set for an upstream run: merge it, no agent
 	Workflows bool   `json:"workflows"` // the agent's token may change workflows
 	Model     string `json:"model"`     // claude --model; empty keeps Claude Code's default
+	Assistant string `json:"assistant"` // the board's own name for the agent; empty keeps Claude's
 }
 
 func (a *api) claim(ctx context.Context, id string) (claimResp, error) {

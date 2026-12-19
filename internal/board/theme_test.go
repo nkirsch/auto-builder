@@ -220,7 +220,7 @@ func TestLayoutBrandFooterDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	brand := `{{define "brand-site"}}s{{end}}{{define "brand-og-title"}}{{end}}{{define "brand-description"}}{{end}}{{define "brand-head"}}{{end}}{{define "brand-name"}}{{end}}{{define "brand-nav"}}{{end}}{{define "brand-signed-out"}}{{end}}{{define "content"}}{{end}}`
-	tmpl, err := template.New("").Funcs(funcs).Funcs(template.FuncMap{"base": func() string { return "" }}).Parse(string(lay))
+	tmpl, err := template.New("").Funcs(funcs).Funcs(Assistant("").Funcs()).Funcs(template.FuncMap{"base": func() string { return "" }}).Parse(string(lay))
 	if err == nil {
 		_, err = tmpl.Parse(brand)
 	}

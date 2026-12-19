@@ -300,7 +300,7 @@ All done for extreme.org (2026-10-25):
    nothing. The parent's `SPEND_REPORTERS` (space-separated `name=token`, in
    secret `$NAME-SPEND_REPORTERS`) says who may report; the token names the
    reporter, and each report replaces its last. With `SPEND_PUBLIC=on`, the
-   hub's sign-in and Apps pages show its own total plus those reports as one
+   hub's Apps page shows its own total plus those reports as one
    number: reported `runs.cost_usd`, deleted apps included, no per-hub figures.
    Public `GET /api/spend` serves it as `{"total_usd": N}` with open CORS, for
    an app's own pages (404 without `SPEND_PUBLIC` or before the first report).

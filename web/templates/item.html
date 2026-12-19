@@ -48,10 +48,10 @@
 <a id="end"></a>
 
 {{if $.Chat}}
-<form method="post" action="{{base}}/chat" class="ask-claude row">
+<form method="post" action="{{base}}/chat" class="ask-chat row">
   <input type="hidden" name="item" value="{{$it.ID}}">
-  <input name="body" maxlength="10000" placeholder="Ask Claude about this item…" aria-label="Ask Claude about this item" required>
-  <button class="secondary">Ask Claude</button>
+  <input name="body" maxlength="10000" placeholder="Ask {{assistant}} about this item…" aria-label="Ask {{assistant}} about this item" required>
+  <button class="secondary">Ask {{assistant}}</button>
   <a href="{{base}}/chat?item={{$it.ID}}" class="hint">Your chats about it</a>
 </form>
 {{end}}

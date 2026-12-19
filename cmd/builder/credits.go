@@ -37,6 +37,10 @@ func (s *server) alertCredits(ctx context.Context, now time.Time) {
 		slog.Warn("credits marker", "err", err)
 	}
 	slog.Warn("out of Anthropic credits")
-	s.notify.Alert(ctx, "Out of Anthropic credits",
+	title := "Out of Anthropic credits"
+	if !s.cfg.Assistant.Default() {
+		title = "Out of " + s.cfg.Assistant.Name() + " credits"
+	}
+	s.notify.Alert(ctx, title,
 		s.cfg.BaseURL+": the build agent can't run until credit is added.", billingURL)
 }

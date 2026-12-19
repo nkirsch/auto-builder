@@ -79,7 +79,7 @@ func TestSpendPublicPages(t *testing.T) {
 	if err := h.reg.SetSpendReport(ctx, "child", 2.5); err != nil {
 		t.Fatal(err)
 	}
-	if body := do(h, srv, "", "GET", "/auth/login", nil).Body.String(); strings.Contains(body, shown) {
+	if body := do(h, srv, "nkirsch", "GET", "/", nil).Body.String(); strings.Contains(body, shown) {
 		t.Error("total shown without SPEND_PUBLIC")
 	}
 	h.cfg.SpendPublic = true
@@ -95,7 +95,11 @@ func TestSpendPublicPages(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Access-Control-Allow-Origin") != "*" || !strings.Contains(w.Body.String(), `"total_usd":2.5`) {
 		t.Errorf("GET /api/spend = %d %q", w.Code, w.Body)
 	}
-	for _, c := range []struct{ who, path string }{{"", "/auth/login"}, {"nkirsch", "/"}, {"mallory", "/"}} {
+	// The sign-in page shows the name and the buttons only.
+	if body := do(h, srv, "", "GET", "/auth/login", nil).Body.String(); strings.Contains(body, shown) || !strings.Contains(body, "Sign in with") {
+		t.Errorf("sign-in page: %.300q", body)
+	}
+	for _, c := range []struct{ who, path string }{{"nkirsch", "/"}, {"mallory", "/"}} {
 		if body := do(h, srv, c.who, "GET", c.path, nil).Body.String(); !strings.Contains(body, "<b>$2.50</b>") {
 			t.Errorf("%q %s: no total in %.300q", c.who, c.path, body)
 		}

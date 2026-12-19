@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/nkirsch/auto-builder/internal/auth"
+	"github.com/nkirsch/auto-builder/internal/board"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1043,5 +1044,32 @@ func TestHubUpstreamLag(t *testing.T) {
 	h.behindAt = time.Time{}
 	if body := do(h, srv, "nkirsch", "GET", "/admin", nil).Body.String(); !strings.Contains(body, "<b>up to date</b>") {
 		t.Errorf("admin doesn't say up to date: %s", body)
+	}
+}
+
+// A hub's sign-in page names no vendor, whatever ASSISTANT_NAME says.
+func TestHubLoginAssistantName(t *testing.T) {
+	render := func(a board.Assistant) string {
+		h := &hub{cfg: config{Assistant: a}, host: "hub.example"}
+		if err := h.parse(); err != nil {
+			t.Fatal(err)
+		}
+		var sb strings.Builder
+		if err := h.tmpl["login"].ExecuteTemplate(&sb, "layout", hubPage{Title: "Sign in", Site: h.host, Data: map[string]any{"Google": true, "Next": "/"}}); err != nil {
+			t.Fatal(err)
+		}
+		return sb.String()
+	}
+	for _, a := range []board.Assistant{"", "AI"} {
+		page := render(a)
+		if low := strings.ToLower(page); strings.Contains(low, "claude") || strings.Contains(low, "anthropic") {
+			t.Errorf("%q hub sign-in page names the vendor:\n%s", a, page)
+		}
+		// The name and the buttons only: no description, no spend.
+		if !strings.Contains(page, "<h1>hub.example</h1>") || !strings.Contains(page, "Sign in with Google") ||
+			strings.Count(page, "Authorized users only.") != 1 ||
+			strings.Contains(page, "pull request") || strings.Contains(page, "Agents have spent") {
+			t.Errorf("%q hub sign-in page:\n%s", a, page)
+		}
 	}
 }

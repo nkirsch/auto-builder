@@ -22,6 +22,7 @@ CI; the server marks items shipped once its own `GIT_SHA` contains the merge.
 - `internal/gate` — `Decide` policy, Cloud Run Job launcher, ship-checker
 - `cmd/builder/oauth.go`, `hub_mcp.go` — multi-tenant mode's `/mcp` for people: OAuth 2.1 (the hub's own sign-in decides who you are; see `TENANCY.md`) and one person's tools; `/mcp` picks by token, so a run token only ever gets the agent tools
 - `internal/chat` — Claude for the board's Chat (`/chat`, the item page's Ask Claude box): a Messages API tool loop and per-model cost; the pages and tools are `internal/board/chat.go` (`DESIGN.md` "Chat")
+- `internal/board/assistant.go` — `ASSISTANT_NAME` (`app.defaults.env`, default `Claude`): what pages, flash messages, pushes and the chat call the assistant. Templates name it with `{{assistant}}` and `{{agent}}` ("Claude Code", or the name), never literally; with another name the chat's system prompt and the runner's agent (`--append-system-prompt`, no attribution lines on commits and PRs) keep the model and its maker to themselves, and the admin page's model values drop the vendor prefix
 - `internal/mcp` — agent tools (`list_items`, `get_item`, `reply`, `set_pr`, `set_tags`, `close_item`, `file_item`, `deploy_status`)
 - `hubauth` — public client for apps signing in through their hub (`TENANCY.md` "App sign-in"); the hub's side is `cmd/builder/sso.go` at `auth.<APP_DOMAIN>`
 - `internal/billing` — multi-tenant billing (`TENANCY.md` "Billing"): pricing, the Cloud Billing export in BigQuery, Stripe invoices and webhook; the hub's side is `cmd/builder/billing.go`, `/admin/billing`
@@ -29,7 +30,7 @@ CI; the server marks items shipped once its own `GIT_SHA` contains the merge.
 - `web/` — embedded templates + CSS (no JS build); branding only in `templates/brand.html` + `static/brand.css`
 - `.claude/commands/build-board.md` — the agent's instructions; `.claude/site.md` — the per-site part
 - `config.toml`, `layouts/`, … — the Hugo site served at `/` when `BASE_URL` has a path
-- `app.defaults.env` — every per-site setting with upstream's value (name, URL, Hugo version, `SERVE_SITE`, `DEPLOY_ON` push/release/none, `ISSUE_SYNC`, `VISITOR_COOKIE`, local Postgres); `app.env` — this site's overrides. Read by `board.mk` and the workflows
+- `app.defaults.env` — every per-site setting with upstream's value (name, URL, Hugo version, `SERVE_SITE`, `DEPLOY_ON` push/release/none, `ISSUE_SYNC`, `VISITOR_COOKIE`, `ASSISTANT_NAME`, local Postgres); `app.env` — this site's overrides. Read by `board.mk` and the workflows
 - `board.mk` — board make targets; a site's `Makefile` includes it
 - `infra/bootstrap.sh` — idempotent GCP + GitHub setup; `infra/tenancy.sh` — the same for multi-tenant mode's platform
 - `TENANCY.md` — multi-tenant mode (off unless `TENANCY=on`), deployed by `extreme-dot-org/extreme`

@@ -2,6 +2,7 @@ package board
 
 import (
 	"context"
+	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"github.com/nkirsch/auto-builder/internal/auth"
 	"github.com/nkirsch/auto-builder/internal/chat"
 	"github.com/nkirsch/auto-builder/internal/db"
+	"github.com/nkirsch/auto-builder/web"
 )
 
 var vendorNames = regexp.MustCompile(`(?i)claude|anthropic`)
@@ -30,6 +32,18 @@ func assistantPages(t *testing.T, name Assistant) (pages map[string]string, syst
 	b.Auth, b.Assistant = a, name
 	if err := b.parse(); err != nil {
 		t.Fatal(err)
+	}
+	// A fork's brand.html is its own: render with a stand-in.
+	for name := range b.tmpl {
+		tmpl, err := template.New("").Funcs(funcs).Funcs(b.Assistant.Funcs()).Funcs(template.FuncMap{"base": b.prefix, "invite": b.invite}).
+			ParseFS(web.FS, "templates/layout.html", "templates/"+name+".html")
+		if err == nil {
+			_, err = tmpl.Parse(testBrand)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.tmpl[name] = tmpl
 	}
 	s := b.Store
 	admin := db.Member{Login: "avery", Role: "admin"}
@@ -77,6 +91,8 @@ func assistantPages(t *testing.T, name Assistant) (pages map[string]string, syst
 	return pages, system
 }
 
+const testBrand = `{{define "brand-site"}}s{{end}}{{define "brand-og-title"}}s{{end}}{{define "brand-description"}}Built by an unattended {{agent}} agent.{{end}}{{define "brand-head"}}{{end}}{{define "brand-name"}}s{{end}}{{define "brand-nav"}}{{end}}{{define "brand-footer"}}{{end}}{{define "brand-signed-out"}}{{end}}{{define "brand-login"}}<h1>s</h1>{{end}}`
+
 // failChat can't answer.
 type failChat struct{}
 
@@ -99,7 +115,7 @@ func TestAssistantRenamed(t *testing.T) {
 		"item":               {`placeholder="Ask AI about this item…"`, ">Ask AI</button>", `class="ask-chat row"`},
 		"admin":              {"Members can chat with AI about", `<option value="sonnet-5-5" selected>`},
 		"admin without chat": {"Chat needs a credential for AI on the server"},
-		"login":              {"by an unattended AI agent.", "Sign in with Google", `<p class="hint">Authorized users only.</p>`},
+		"login":              {"Built by an unattended AI agent.", "Sign in with Google", `<p class="hint">Authorized users only.</p>`},
 		"flash chat on":      {"Chat with AI is on for every member"},
 		"flash chat off":     {"Chat with AI is off"},
 		"flash failed":       {"AI couldn't answer just now."},
@@ -128,7 +144,7 @@ func TestAssistantDefault(t *testing.T) {
 		"item":               {`placeholder="Ask Claude about this item…" aria-label="Ask Claude about this item"`, ">Ask Claude</button>"},
 		"admin":              {"Members can chat with Claude about the site and their asks", `<option value="claude-sonnet-5-5" selected>`},
 		"admin without chat": {`Chat with Claude needs a Claude credential on the server (<code>CHAT_ANTHROPIC_API_KEY</code>; see DESIGN.md "Chat").`},
-		"login":              {"built and shipped by an unattended Claude Code agent.", "Sign in with Google"},
+		"login":              {"Built by an unattended Claude Code agent.", "Sign in with Google"},
 		"flash chat on":      {"Chat with Claude is on for every member"},
 		"flash chat off":     {"Chat with Claude is off"},
 		"flash failed":       {"Claude couldn't answer just now. Try sending again."},

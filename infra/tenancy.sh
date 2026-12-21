@@ -5,7 +5,7 @@
 # apex domain. Safe to re-run. Defaults are extreme.org's. Personal settings
 # (admin, other hubs, Claude IDs, home host) aren't in code: pass them on the
 # first run; later runs read them back from the hub service, runner job and
-# secret $NAME-HOME_HOST.
+# secret $NAME-SECRETS.
 set -euo pipefail
 
 PROJECT=${PROJECT:-nkirsch-auto-builder}
@@ -41,29 +41,28 @@ CREATORS_FROM=${CREATORS_FROM-builder}
 # Empty keeps the runner job's; with none there either, the job mounts ANTHROPIC_API_KEY.
 CLAUDE_FEDERATION=${CLAUDE_FEDERATION-}
 # A DNS name (dynamic DNS) whose IPs' visits /logs and /visitors leave out,
-# kept in secret $NAME-HOME_HOST; empty keeps the secret's value.
+# kept in secret $NAME-SECRETS; empty keeps the secret's value.
 HOME_HOST=${HOME_HOST-}
 # The secret this hub's STATS_TOKEN comes from. Give a hub its own when hubs
 # share a project but shouldn't read each other's /api/overview and /api/signins.
 STATS_SECRET=${STATS_SECRET:-STATS_TOKEN}
 # Spend reporting (TENANCY.md). A hub reporting up: the parent's URL and this
-# hub's token, kept in secret $NAME-SPEND_REPORT_TOKEN. A parent: the name=token
-# list, kept in secret $NAME-SPEND_REPORTERS, and SPEND_PUBLIC=on to show the
-# total. Empty keeps the service's or the secret's.
+# hub's token. A parent: the name=token list (SPEND_REPORTERS), and
+# SPEND_PUBLIC=on to show the total. Tokens are kept in secret $NAME-SECRETS.
+# Empty keeps the service's or the secret's.
 SPEND_REPORT_TO=${SPEND_REPORT_TO-}
 SPEND_REPORT_TOKEN=${SPEND_REPORT_TOKEN-}
 SPEND_REPORTERS=${SPEND_REPORTERS-}
 SPEND_PUBLIC=${SPEND_PUBLIC-}
 # Billing (TENANCY.md "Billing"): BILLING=on and the Cloud Billing export
 # table (project.dataset.gcp_billing_export_v1_*). Resources are labelled
-# $NAME=<slug>, the runner job $NAME=_runner. Stripe keys, kept in secrets
-# $NAME-STRIPE_SECRET_KEY and $NAME-STRIPE_WEBHOOK_SECRET. Empty keeps the
-# service's or the secret's.
+# $NAME=<slug>, the runner job $NAME=_runner. Stripe keys, kept in secret
+# $NAME-SECRETS. Empty keeps the service's or the secret's.
 BILLING=${BILLING-}
 BILLING_TABLE=${BILLING_TABLE-}
 STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY-}
-# Anthropic API key for the boards' chat with Claude, stored in secret
-# $NAME-CHAT_ANTHROPIC_API_KEY; empty keeps the secret's (none: no chat).
+# Anthropic API key for the boards' chat with Claude, kept in secret
+# $NAME-SECRETS; empty keeps the secret's (none: no chat).
 CHAT_ANTHROPIC_API_KEY=${CHAT_ANTHROPIC_API_KEY-}
 STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET-}
 
@@ -98,6 +97,8 @@ secret() { # name value: create once; later runs keep the value
   g secrets describe "$1" >/dev/null 2>&1 ||
     printf '%s' "$2" | g secrets create "$1" --replication-policy automatic --data-file -
 }
+# blob, blob_get: combined secrets (internal/secretenv).
+source "$(dirname "$0")/secrets.sh"
 
 log "database $SQL_NAME on $SQL_CONN"
 gs sql instances describe "$SQL_INSTANCE" >/dev/null 2>&1 || { echo "no instance $SQL_CONN" >&2; exit 1; }
@@ -135,46 +136,31 @@ sql "SET ROLE $SQL_NAME;
      GRANT CONNECT ON DATABASE $SQL_NAME TO postgres"
 
 log "secrets"
-secret "$NAME-SESSION_KEY" "$(openssl rand -hex 32)"
-secret "$NAME-TICK_TOKEN" "$(openssl rand -hex 32)"
-secret "$NAME-ADMIN_TOKEN" "$(openssl rand -hex 32)" # the tenant API, and cmd/hub
+# The server's secrets are one JSON secret, $NAME-SECRETS (env SECRETS, see
+# internal/secretenv); the GitHub App's, shared with the provision job, are
+# $NAME-GH_APP. DATABASE_URL, STATS_TOKEN (other projects read it) and the
+# runner's key stay separate. Change a value with infra/secrets.sh.
 secret "$STATS_SECRET" "$(openssl rand -hex 32)" # STATS_TOKEN: shared with bootstrap.sh and the single-board sites
+[ -z "$KEY_SECRET" ] || secret "$NAME-$KEY_SECRET" unset
+# ADMIN_TOKEN: the tenant API, and cmd/hub.
+pairs=("SESSION_KEY=$(openssl rand -hex 32)" "TICK_TOKEN=$(openssl rand -hex 32)" "ADMIN_TOKEN=$(openssl rand -hex 32)")
 # Filled in by hand (TENANCY.md manual steps).
 for s in GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET \
-  APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY GH_APP_ID GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY $KEY_SECRET; do
-  secret "$NAME-$s" unset
+  APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY; do
+  pairs+=("$s=unset")
 done
+# Optional, set from the env when given (CHAT_ANTHROPIC_API_KEY turns on the boards' chat with Claude).
+for s in HOME_HOST SPEND_REPORT_TOKEN SPEND_REPORTERS STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET CHAT_ANTHROPIC_API_KEY; do
+  [ -z "${!s}" ] || pairs+=("$s:=${!s}")
+done
+blob "$NAME-SECRETS" "${pairs[@]}"
+blob "$NAME-GH_APP" GH_APP_ID=unset GH_APP_INSTALLATION_ID=unset GH_APP_PRIVATE_KEY=unset
 # mounts "ENV=SECRET ..." → ENV=SECRET:latest,...
 mounts() { for m in $1; do printf '%s:latest,' "$m"; done | sed 's/,$//'; }
 prefixed() { for s in $1; do printf '%s=%s ' "$s" "$NAME-$s"; done; }
-APP_SECRETS="GH_APP_ID GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY"
-APPLE_SECRETS="APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY"
-SERVER_MOUNTS="$(prefixed "DATABASE_URL SESSION_KEY TICK_TOKEN ADMIN_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET $APPLE_SECRETS $APP_SECRETS") STATS_TOKEN=$STATS_SECRET"
+SERVER_MOUNTS="DATABASE_URL=$NAME-DATABASE_URL SECRETS=$NAME-SECRETS SECRETS_GH_APP=$NAME-GH_APP STATS_TOKEN=$STATS_SECRET"
 RUNNER_MOUNTS=$(prefixed "$KEY_SECRET")
-if [ -n "$HOME_HOST" ]; then
-  if ! g secrets describe "$NAME-HOME_HOST" >/dev/null 2>&1; then
-    secret "$NAME-HOME_HOST" "$HOME_HOST"
-  elif [ "$(g secrets versions access latest --secret "$NAME-HOME_HOST")" != "$HOME_HOST" ]; then
-    printf '%s' "$HOME_HOST" | g secrets versions add "$NAME-HOME_HOST" --data-file - >/dev/null
-  fi
-fi
-HOME_MOUNT=$(g secrets describe "$NAME-HOME_HOST" >/dev/null 2>&1 && echo "HOME_HOST=$NAME-HOME_HOST" || true)
-SERVER_MOUNTS="$SERVER_MOUNTS $HOME_MOUNT"
-SPEND_MOUNTS=""
-# Optional server secrets: set from the env when given, mounted once they exist
-# (CHAT_ANTHROPIC_API_KEY turns on the boards' chat with Claude).
-for s in SPEND_REPORT_TOKEN SPEND_REPORTERS STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET CHAT_ANTHROPIC_API_KEY; do
-  if [ -n "${!s}" ]; then
-    if ! g secrets describe "$NAME-$s" >/dev/null 2>&1; then
-      secret "$NAME-$s" "${!s}"
-    elif [ "$(g secrets versions access latest --secret "$NAME-$s")" != "${!s}" ]; then
-      printf '%s' "${!s}" | g secrets versions add "$NAME-$s" --data-file - >/dev/null
-    fi
-  fi
-  if g secrets describe "$NAME-$s" >/dev/null 2>&1; then SPEND_MOUNTS="$SPEND_MOUNTS $s=$NAME-$s"; fi
-done
-SERVER_MOUNTS="$SERVER_MOUNTS $SPEND_MOUNTS"
-PROVISION_MOUNTS="$(prefixed "DATABASE_URL $APP_SECRETS")"
+PROVISION_MOUNTS="DATABASE_URL=$NAME-DATABASE_URL SECRETS_GH_APP=$NAME-GH_APP"
 
 log "artifact registry $NAME, bucket $PROJECT-$NAME"
 g artifacts repositories describe "$NAME" --location "$REGION" >/dev/null 2>&1 ||
@@ -269,7 +255,7 @@ fi
 aliases=$(echo $HUB_ALIASES | tr ' ' ,)
 g run services update "$NAME" --region "$HUB_REGION" \
   --update-env-vars "^;^SITES=$SITES;CREATORS_FROM=$CREATORS_FROM;APP_DOMAIN=$DOMAIN;REDIRECT_HOSTS=$aliases${HUBS:+;HUBS=$HUBS}${SPEND_REPORT_TO:+;SPEND_REPORT_TO=$SPEND_REPORT_TO}${SPEND_PUBLIC:+;SPEND_PUBLIC=$SPEND_PUBLIC}${BILLING:+;BILLING=$BILLING}${BILLING_TABLE:+;BILLING_TABLE=$BILLING_TABLE;BILLING_LABEL=$NAME}" \
-  --update-secrets "$(mounts "STATS_TOKEN=$STATS_SECRET $(prefixed "$APPLE_SECRETS")$HOME_MOUNT $SPEND_MOUNTS")" >/dev/null
+  --update-secrets "$(mounts "$SERVER_MOUNTS")" >/dev/null
 if [ -n "$BILLING_TABLE" ]; then
   # The hub queries the billing export, which lives in the billing account's project.
   bill_project=${BILLING_TABLE%%.*} rest=${BILLING_TABLE#*.}
@@ -310,7 +296,8 @@ if ! g run jobs describe "$NAME-provision" --region "$REGION" >/dev/null 2>&1; t
 fi
 # Billing attributes the runner's cost by this label and each app's by $NAME=<slug>.
 g run jobs update "$NAME-runner" --region "$REGION" --update-labels "$NAME=_runner" >/dev/null
-g run jobs update "$NAME-provision" --region "$REGION" --update-env-vars "BILLING_LABEL=$NAME" >/dev/null
+g run jobs update "$NAME-provision" --region "$REGION" --update-env-vars "BILLING_LABEL=$NAME" \
+  --update-secrets "$(mounts "$PROVISION_MOUNTS")" >/dev/null
 for j in runner provision; do
   # The hub starts both with env overrides; deploys update their images.
   retry g run jobs add-iam-policy-binding "$NAME-$j" --region "$REGION" \
@@ -321,7 +308,7 @@ done
 
 log "scheduler tick"
 if ! g scheduler jobs describe "$NAME-tick" --location "$REGION" >/dev/null 2>&1; then
-  tick=$(g secrets versions access latest --secret "$NAME-TICK_TOKEN")
+  tick=$(blob_get "$NAME-SECRETS" TICK_TOKEN)
   g scheduler jobs create http "$NAME-tick" --location "$REGION" --schedule '*/10 * * * *' \
     --uri "https://$DOMAIN/api/gate/tick" --http-method POST --headers "Authorization=Bearer $tick"
 fi

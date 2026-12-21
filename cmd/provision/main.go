@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nkirsch/auto-builder/internal/github"
+	"github.com/nkirsch/auto-builder/internal/secretenv"
 	"github.com/nkirsch/auto-builder/internal/tenant"
 	"github.com/nkirsch/auto-builder/internal/upstream"
 )
@@ -36,6 +37,9 @@ func main() {
 }
 
 func run() error {
+	if err := secretenv.Load(); err != nil {
+		return err
+	}
 	slug, action := env("TENANT", ""), env("ACTION", "create")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()

@@ -437,13 +437,29 @@ member reply on one), beyond what the prompt forbids:
 
 ## Secrets (Secret Manager)
 
-Bootstrap generates `DATABASE_URL`, `SESSION_KEY`, `TICK_TOKEN`,
-`STATS_TOKEN`; the rest start as the placeholder `unset` (treated as empty) and
-are filled with `gcloud secrets versions add`.
+The server reads `DATABASE_URL`, `SESSION_KEY`, `TICK_TOKEN`, `STATS_TOKEN`,
+`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_*`, `APPLE_*`,
+`GH_APP_ID`, `GH_APP_INSTALLATION_ID`, `GH_APP_PRIVATE_KEY`; optional
+`HOME_HOST`, `SPEND_REPORT_TOKEN`, `CHAT_ANTHROPIC_API_KEY` (turns on Chat);
+the runner `ANTHROPIC_API_KEY` (none under federation); env `SIGNAL_URL`
+(default https://signal.nick.org) for admin pushes.
 
-`DATABASE_URL`, `SESSION_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
-`TICK_TOKEN`, `ANTHROPIC_API_KEY`, `GH_APP_ID`, `GH_APP_INSTALLATION_ID`,
-`GH_APP_PRIVATE_KEY`; optional `CHAT_ANTHROPIC_API_KEY` (server: turns on Chat); env `SIGNAL_URL` (default https://signal.nick.org) for admin pushes.
+Secret Manager bills each secret, so most of these share one: a combined
+secret is a JSON object of env names to values, mounted as env `SECRETS` or
+`SECRETS_<NAME>`, which `internal/secretenv` expands at startup (`cmd/builder`,
+`cmd/provision`); a variable already set to something other than `unset`
+wins. A board has `SECRETS`, plus `DATABASE_URL` (bootstrap creates the role
+with it), `STATS_TOKEN` (hubs in other projects read copies) and the runner's
+`ANTHROPIC_API_KEY`. A hub (`infra/tenancy.sh`) has `$NAME-SECRETS`,
+`$NAME-GH_APP` (env `SECRETS_GH_APP`, shared with the provision job),
+`$NAME-DATABASE_URL` and its `STATS_TOKEN`. Bootstrap generates
+`DATABASE_URL`, `SESSION_KEY`, `TICK_TOKEN`, `ADMIN_TOKEN` and `STATS_TOKEN`;
+the rest start as the placeholder `unset` (treated as empty). Set one value
+with `infra/secrets.sh PROJECT SECRET KEY < value` (no `KEY`: list the keys);
+it adds a version and destroys the previous one, so each secret bills once.
+Boards and hubs from before combined secrets mounted one secret per value:
+fold them into the combined secrets by hand, mount those, unmount the old
+ones and delete them.
 
 ## GCP resources (`infra/bootstrap.sh`, idempotent)
 
@@ -500,7 +516,7 @@ broader grants.
    `APPLE_PRIVATE_KEY`. One Services ID can carry every hub's domain and
    return URL. It signs in by verified address like Google; a hidden
    (private relay) address is refused with how to share the real one.
-4. Load secrets with `gcloud secrets versions add`; a new Cloud Run revision
+4. Load secrets with `infra/secrets.sh` ("Secrets"); a new Cloud Run revision
    is needed for running instances to read new `:latest` versions.
 5. Repo settings (auto-merge, `master` protection requiring `test`, deploy
    variables) are applied by `infra/bootstrap.sh`.

@@ -24,6 +24,7 @@ import (
 	"github.com/nkirsch/auto-builder/internal/github"
 	"github.com/nkirsch/auto-builder/internal/mcp"
 	"github.com/nkirsch/auto-builder/internal/notify"
+	"github.com/nkirsch/auto-builder/internal/secretenv"
 	"github.com/nkirsch/auto-builder/internal/store"
 )
 
@@ -229,6 +230,9 @@ func main() {
 }
 
 func run() error {
+	if err := secretenv.Load(); err != nil {
+		return err
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return err

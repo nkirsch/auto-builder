@@ -53,7 +53,7 @@ DB tests skip without `TEST_DATABASE_URL` and truncate tables — never point it
 - New schema = new migration file; never edit an applied one.
 - Human actions bump `items.human_activity_at`; bot actions must not (the gate depends on it).
 - Server-rendered HTML forms with POST-redirect-GET; no client JS frameworks.
-- Secrets come from env (Secret Manager on Cloud Run); the value `unset` means not configured.
+- Secrets come from env (Secret Manager on Cloud Run); the value `unset` means not configured. Most live in one combined JSON secret per service (DESIGN.md "Secrets"); change a value only with `infra/secrets.sh PROJECT SECRET KEY < value` (it destroys the old version, since every kept version is billed), never `gcloud secrets versions add` on a combined secret, then roll the service (and jobs mounting it) to a new revision. Before deleting any secret, check every service and job in every region.
 
 ## Deploy
 

@@ -13,7 +13,7 @@ Status (2026-11-06): live on extreme.org, iterate.nick.org and iterate.kirsch.or
 so single-board deploys and site forks are unchanged. `extreme-dot-org/extreme` is a
 fork that owns only its settings and docs and deploys this mode. Done for it:
 GitHub org `extreme-dot-org` and its App, Cloud DNS zone `extreme-org`,
-extreme.org verified in Search Console, secrets `extreme-<NAME>`.
+extreme.org verified in Search Console, secrets `extreme-SECRETS` and `extreme-GH_APP`.
 
 ## Decisions
 
@@ -191,8 +191,8 @@ platform admin presses Send on `/admin/billing`.
   pressed again. `POST /api/stripe/webhook` (only with
   `STRIPE_WEBHOOK_SECRET`; signature checked, 5 min tolerance) moves
   statements to `paid`, `void` or `uncollectible` on `invoice.paid`,
-  `invoice.voided`, `invoice.marked_uncollectible`. Secrets
-  `$NAME-STRIPE_SECRET_KEY`, `$NAME-STRIPE_WEBHOOK_SECRET`.
+  `invoice.voided`, `invoice.marked_uncollectible`. Keys
+  `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` in secret `$NAME-SECRETS`.
 - `/admin/billing` (platform admins; linked from `/admin`, and from each board's admin page for platform admins along with `/admin`): default terms,
   each app's account, accounts (name, email, overrides, amount to invoice,
   Send, Delete), and six months of statements by part and status.
@@ -277,9 +277,9 @@ All done for extreme.org (2026-10-25):
 2. Cloud DNS zone `extreme-org`; Joker's nameservers point at its four
    `ns-cloud-a*` servers.
 3. extreme.org verified in Search Console; `extreme-provisioner@` is an owner.
-4. Secrets `extreme-<NAME>` (`GITHUB_CLIENT_*`, `GOOGLE_CLIENT_*`, `APPLE_*`
-   (optional; DESIGN.md), `GH_APP_*`);
-   unprefixed names are the single board's.
+4. Secrets (DESIGN.md "Secrets"): `GITHUB_CLIENT_*`, `GOOGLE_CLIENT_*` and
+   `APPLE_*` (optional) in `extreme-SECRETS`, `GH_APP_*` in `extreme-GH_APP`,
+   set with `infra/secrets.sh`; the single board's are in `SECRETS`.
 5. Claude: Workload Identity Federation, no API key. Create a federation
    rule for `extreme-runner@` once and pass its IDs as `CLAUDE_FEDERATION` on
    the first `infra/tenancy.sh` run; it sets them on `extreme-runner` and
@@ -297,8 +297,8 @@ All done for extreme.org (2026-10-25):
 7. Public spend: a hub or standalone board with `SPEND_REPORT_TO` (a hub's URL)
    and `SPEND_REPORT_TOKEN` posts its lifetime agent cost, what's reported to it
    included, to that hub's `POST /api/spend` on each tick. Unset, it reports
-   nothing. The parent's `SPEND_REPORTERS` (space-separated `name=token`, in
-   secret `$NAME-SPEND_REPORTERS`) says who may report; the token names the
+   nothing. The parent's `SPEND_REPORTERS` (space-separated `name=token`, a
+   key in secret `$NAME-SECRETS`) says who may report; the token names the
    reporter, and each report replaces its last. With `SPEND_PUBLIC=on`, the
    hub's Apps page shows its own total plus those reports as one
    number: reported `runs.cost_usd`, deleted apps included, no per-hub figures.

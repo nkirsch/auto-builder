@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Idempotent GCP setup for auto-builder. Safe to re-run. Personal settings
 # (Claude IDs, home host) aren't in code: pass them on the first run; later
-# runs read them back from the runner job and secret HOME_HOST.
+# runs read them back from the runner job and secret SECRETS.
 set -euo pipefail
 
 PROJECT=${PROJECT:-nkirsch-auto-builder}
@@ -28,13 +28,13 @@ JOB=${JOB:-builder-runner}
 # Empty keeps the runner job's; with none there either, the job mounts ANTHROPIC_API_KEY.
 CLAUDE_FEDERATION=${CLAUDE_FEDERATION-}
 # A DNS name (dynamic DNS) whose IPs' visits /logs leaves out, kept in secret
-# HOME_HOST; empty keeps the secret's value.
+# SECRETS; empty keeps the secret's value.
 HOME_HOST=${HOME_HOST-}
 # Reporting spend to a hub (TENANCY.md): its URL and this board's token, kept
-# in secret SPEND_REPORT_TOKEN. Empty keeps the service's or the secret's.
+# in secret SECRETS. Empty keeps the service's or the secret's.
 SPEND_REPORT_TO=${SPEND_REPORT_TO-}
-# Anthropic API key for the boards' chat with Claude, stored in secret
-# CHAT_ANTHROPIC_API_KEY; empty keeps the secret's (none: no chat).
+# Anthropic API key for the boards' chat with Claude, kept in secret
+# SECRETS; empty keeps the secret's (none: no chat).
 CHAT_ANTHROPIC_API_KEY=${CHAT_ANTHROPIC_API_KEY-}
 SPEND_REPORT_TOKEN=${SPEND_REPORT_TOKEN-}
 # DEPLOY_ON from app.env over app.defaults.env, as the workflows read it.
@@ -42,6 +42,8 @@ DEPLOY_ON=$(cd "$(dirname "$0")/.." && awk -F= '/^DEPLOY_ON=/ {v=$2} END {print 
 
 g() { gcloud --project "$PROJECT" --quiet "$@"; }
 gs() { gcloud --project "$SQL_PROJECT" --quiet "$@"; }
+# blob, blob_get: combined secrets (internal/secretenv).
+source "$(dirname "$0")/secrets.sh"
 log() { echo "== $*"; }
 # New service accounts take a while to become visible to IAM.
 retry() { for _ in 1 2 3 4 5 6; do "$@" && return; sleep 10; done; return 1; }
@@ -122,15 +124,23 @@ sql "SET ROLE $SQL_USER;
      REVOKE ALL ON DATABASE $SQL_DB FROM PUBLIC;
      GRANT CONNECT ON DATABASE $SQL_DB TO postgres"
 log "secrets"
-secret SESSION_KEY "$(openssl rand -hex 32)"
-secret TICK_TOKEN "$(openssl rand -hex 32)"
+# The server's secrets are one JSON secret, SECRETS (env SECRETS, see
+# internal/secretenv). DATABASE_URL, STATS_TOKEN (the hubs read it) and the
+# runner's key stay separate. Change a value with infra/secrets.sh.
 secret STATS_TOKEN "$(openssl rand -hex 32)" # the hub's Apps page reads GET /api/stats with it
-# Filled in by hand (see DESIGN.md manual steps); created empty-less so Cloud Run can mount them.
 # $KEY_SECRET: ANTHROPIC_API_KEY, or nothing under federation.
-for s in GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET $KEY_SECRET GH_APP_ID \
+[ -z "$KEY_SECRET" ] || secret "$KEY_SECRET" unset
+pairs=("SESSION_KEY=$(openssl rand -hex 32)" "TICK_TOKEN=$(openssl rand -hex 32)")
+# Filled in by hand (see DESIGN.md manual steps).
+for s in GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GH_APP_ID \
   GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY; do
-  secret "$s" "unset"
+  pairs+=("$s=unset")
 done
+# Optional, set from the env when given (CHAT_ANTHROPIC_API_KEY turns on the board's chat, DESIGN.md "Chat").
+for s in HOME_HOST SPEND_REPORT_TOKEN CHAT_ANTHROPIC_API_KEY; do
+  [ -z "${!s}" ] || pairs+=("$s:=${!s}")
+done
+blob SECRETS "${pairs[@]}"
 
 log "artifact registry $AR_REPO"
 g artifacts repositories describe "$AR_REPO" --location "$REGION" >/dev/null 2>&1 ||
@@ -148,32 +158,7 @@ for a in builder-server builder-runner builder-deployer; do
 done
 # Least privilege: each SA gets only the roles and secrets it uses, scoped to
 # the resource where IAM allows it. Older broad grants are removed on re-run.
-SERVER_SECRETS="DATABASE_URL SESSION_KEY TICK_TOKEN STATS_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY GH_APP_ID GH_APP_INSTALLATION_ID GH_APP_PRIVATE_KEY"
-if [ -n "$HOME_HOST" ]; then
-  if ! g secrets describe HOME_HOST >/dev/null 2>&1; then
-    printf '%s' "$HOME_HOST" | g secrets create HOME_HOST --replication-policy automatic --data-file -
-  elif [ "$(g secrets versions access latest --secret HOME_HOST)" != "$HOME_HOST" ]; then
-    printf '%s' "$HOME_HOST" | g secrets versions add HOME_HOST --data-file - >/dev/null
-  fi
-fi
-if g secrets describe HOME_HOST >/dev/null 2>&1; then SERVER_SECRETS="$SERVER_SECRETS HOME_HOST"; fi
-if [ -n "$SPEND_REPORT_TOKEN" ]; then
-  if ! g secrets describe SPEND_REPORT_TOKEN >/dev/null 2>&1; then
-    printf '%s' "$SPEND_REPORT_TOKEN" | g secrets create SPEND_REPORT_TOKEN --replication-policy automatic --data-file -
-  elif [ "$(g secrets versions access latest --secret SPEND_REPORT_TOKEN)" != "$SPEND_REPORT_TOKEN" ]; then
-    printf '%s' "$SPEND_REPORT_TOKEN" | g secrets versions add SPEND_REPORT_TOKEN --data-file - >/dev/null
-  fi
-fi
-if g secrets describe SPEND_REPORT_TOKEN >/dev/null 2>&1; then SERVER_SECRETS="$SERVER_SECRETS SPEND_REPORT_TOKEN"; fi
-# CHAT_ANTHROPIC_API_KEY turns on the board's chat with Claude (DESIGN.md "Chat").
-if [ -n "$CHAT_ANTHROPIC_API_KEY" ]; then
-  if ! g secrets describe CHAT_ANTHROPIC_API_KEY >/dev/null 2>&1; then
-    printf '%s' "$CHAT_ANTHROPIC_API_KEY" | g secrets create CHAT_ANTHROPIC_API_KEY --replication-policy automatic --data-file -
-  elif [ "$(g secrets versions access latest --secret CHAT_ANTHROPIC_API_KEY)" != "$CHAT_ANTHROPIC_API_KEY" ]; then
-    printf '%s' "$CHAT_ANTHROPIC_API_KEY" | g secrets versions add CHAT_ANTHROPIC_API_KEY --data-file - >/dev/null
-  fi
-fi
-if g secrets describe CHAT_ANTHROPIC_API_KEY >/dev/null 2>&1; then SERVER_SECRETS="$SERVER_SECRETS CHAT_ANTHROPIC_API_KEY"; fi
+SERVER_SECRETS="DATABASE_URL SECRETS STATS_TOKEN"
 # The runner gets GitHub tokens and its RUN_TOKEN from the server: no GH_APP_*
 # secrets, and no RUNNER_TOKEN (a shared bearer older runners used).
 RUNNER_SECRETS="$KEY_SECRET"
@@ -249,33 +234,10 @@ if ! g run services describe "$SERVICE" --region "$HUB_REGION" >/dev/null 2>&1; 
     --set-secrets "$(mounts "$SERVER_SECRETS")" \
     --min-instances 0 --max-instances 2 --memory 512Mi
 fi
-# Services created before Google sign-in lack its secrets.
-if ! g run services describe "$SERVICE" --region "$HUB_REGION" --format json | grep -q GOOGLE_CLIENT_ID; then
-  g run services update "$SERVICE" --region "$HUB_REGION" \
-    --update-secrets "$(mounts "GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET")" >/dev/null
-fi
-# ...and Apple's...
-if ! g run services describe "$SERVICE" --region "$HUB_REGION" --format json | grep -q APPLE_CLIENT_ID; then
-  g run services update "$SERVICE" --region "$HUB_REGION" \
-    --update-secrets "$(mounts "APPLE_CLIENT_ID APPLE_TEAM_ID APPLE_KEY_ID APPLE_PRIVATE_KEY")" >/dev/null
-fi
-# ...as do boards from before HOME_HOST, once it's set...
-if [[ " $SERVER_SECRETS " == *" HOME_HOST "* ]] && ! g run services describe "$SERVICE" --region "$HUB_REGION" --format json | grep -q '"HOME_HOST"'; then
-  g run services update "$SERVICE" --region "$HUB_REGION" --update-secrets "$(mounts HOME_HOST)" >/dev/null
-fi
-# ...or reporting spend, once it's set...
-if [[ " $SERVER_SECRETS " == *" SPEND_REPORT_TOKEN "* ]]; then
-  g run services update "$SERVICE" --region "$HUB_REGION" --update-secrets "$(mounts SPEND_REPORT_TOKEN)" \
-    ${SPEND_REPORT_TO:+--update-env-vars "SPEND_REPORT_TO=$SPEND_REPORT_TO"} >/dev/null
-fi
-# ...or chatting, once its key is set...
-if [[ " $SERVER_SECRETS " == *" CHAT_ANTHROPIC_API_KEY "* ]]; then
-  g run services update "$SERVICE" --region "$HUB_REGION" --update-secrets "$(mounts CHAT_ANTHROPIC_API_KEY)" >/dev/null
-fi
-# ...and boards from before the hub's all-sites page lack STATS_TOKEN.
-if ! g run services describe "$SERVICE" --region "$HUB_REGION" --format json | grep -q STATS_TOKEN; then
-  g run services update "$SERVICE" --region "$HUB_REGION" --update-secrets "$(mounts STATS_TOKEN)" >/dev/null
-fi
+# Boards from before combined secrets mount each value; their old secrets are
+# folded in by hand (DESIGN.md "Secrets").
+g run services update "$SERVICE" --region "$HUB_REGION" --update-secrets "$(mounts "$SERVER_SECRETS")" \
+  ${SPEND_REPORT_TO:+--update-env-vars "SPEND_REPORT_TO=$SPEND_REPORT_TO"} >/dev/null
 
 log "cloud run job $JOB"
 if ! g run jobs describe "$JOB" --region "$REGION" >/dev/null 2>&1; then
@@ -308,7 +270,7 @@ retry g iam service-accounts add-iam-policy-binding "$(sa builder-runner)" \
 
 log "scheduler tick"
 if ! g scheduler jobs describe builder-tick --location "$REGION" >/dev/null 2>&1; then
-  tick=$(g secrets versions access latest --secret TICK_TOKEN)
+  tick=$(blob_get SECRETS TICK_TOKEN)
   g scheduler jobs create http builder-tick --location "$REGION" --schedule '*/10 * * * *' \
     --uri "https://$DOMAIN/api/gate/tick" --http-method POST \
     --headers "Authorization=Bearer $tick"

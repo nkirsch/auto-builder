@@ -263,3 +263,14 @@ func TestAgo(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminToken(t *testing.T) {
+	for in, want := range map[string]string{"tok\n": "tok", `{"ADMIN_TOKEN":"a","SESSION_KEY":"s"}`: "a"} {
+		if got, err := adminToken([]byte(in)); err != nil || got != want {
+			t.Errorf("adminToken(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := adminToken([]byte(`{"SESSION_KEY":"s"}`)); err == nil {
+		t.Error("want error without ADMIN_TOKEN")
+	}
+}

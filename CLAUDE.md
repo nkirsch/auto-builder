@@ -9,7 +9,7 @@ Board-wide docs go in `.claude/board.md`, not here, so forks pick them up
 without conflicts.
 
 GCP project `nkirsch-auto-builder`, region `us-central1`, host
-`builder.extreme.org`. `BASE_URL` has no path, so the board is at `/` and the
+`builder.extreme.org`. Secrets: `SECRETS` (combined), `DATABASE_URL`, `STATS_TOKEN` (hubs read copies). `BASE_URL` has no path, so the board is at `/` and the
 site isn't served. `DEPLOY_ON=release`: a merge doesn't deploy; publishing a
 release does. `VISITOR_COOKIE=host`: the visitor cookie stays on the
 board's own host. `ASSISTANT_NAME=AI`: pages say AI, not Claude.

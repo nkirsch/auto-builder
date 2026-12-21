@@ -7,8 +7,9 @@
 //
 // BOARD is a tenant slug, found on whichever hub has it. Hubs come from
 // $HUBS_CONFIG or ~/.config/hub/hubs, one per line: "URL PROJECT SECRET", the
-// hub and the Secret Manager secret holding its ADMIN_TOKEN, or "URL
-// env:VAR" for a token in $VAR. -hub keeps only hubs whose URL or name contains
+// hub and the Secret Manager secret holding its ADMIN_TOKEN (the token, or a
+// combined secret's JSON with key ADMIN_TOKEN), or "URL env:VAR" for a token
+// in $VAR. -hub keeps only hubs whose URL or name contains
 // one of its comma-separated NAMEs, for every command.
 package main
 
@@ -241,8 +242,29 @@ func (c *client) token(ctx context.Context, h hub) (string, error) {
 	if c.tokens == nil {
 		c.tokens = map[string]string{}
 	}
-	c.tokens[h.URL] = strings.TrimSpace(string(b))
-	return c.tokens[h.URL], nil
+	t, err := adminToken(b)
+	if err != nil {
+		return "", fmt.Errorf("%s: %s/%s: %w", h.URL, h.Project, h.Secret, err)
+	}
+	c.tokens[h.URL] = t
+	return t, nil
+}
+
+// adminToken is a secret's value: the token itself, or a combined secret's
+// (DESIGN.md "Secrets") ADMIN_TOKEN key.
+func adminToken(b []byte) (string, error) {
+	v := strings.TrimSpace(string(b))
+	if !strings.HasPrefix(v, "{") {
+		return v, nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(v), &m); err != nil {
+		return "", err
+	}
+	if m["ADMIN_TOKEN"] == "" {
+		return "", errors.New("no ADMIN_TOKEN key")
+	}
+	return m["ADMIN_TOKEN"], nil
 }
 
 // apiError is an API answer other than 2xx.

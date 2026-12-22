@@ -352,8 +352,8 @@ syncs issues (the App needs Issues read & write):
 1. `POST /api/runner/runs/{RUN_ID}/claim` (bearer `RUN_TOKEN`) → `running`; the
    server records its own `GIT_SHA` and version name on the run, shown on
    `/runs` as the run's release (the runner job deploys with the server).
-   The response carries `settings.agent_model` (default `claude-sonnet-5-5`;
-   the Model picker on `/admin` offers Haiku 5.5, Sonnet 5.5 and Opus 5.5),
+   The response carries `settings.agent_model` (default `claude-sonnet-5-6`;
+   the Model picker on `/admin` offers Haiku 5.5, Sonnet 5.6 and Opus 5.6),
    which the runner passes to `claude --model`.
 2. `POST /api/runner/runs/{id}/token` → a fresh 1 h GitHub App installation
    token plus the bot's commit name/email. The server holds `GH_APP_*` and

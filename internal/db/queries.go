@@ -1257,8 +1257,8 @@ type ModelOption struct{ ID, Name, Note string }
 // AgentModels are the models an admin can pick for the agent, cheapest first.
 var AgentModels = []ModelOption{
 	{"claude-haiku-5-5", "Haiku 5.5", "cheapest; small text and content edits"},
-	{"claude-sonnet-5-5", "Sonnet 5.5", "everyday building; half Opus's price"},
-	{"claude-opus-5-5", "Opus 5.5", "hardest code; twice Sonnet's price"},
+	{"claude-sonnet-5-6", "Sonnet 5.6", "everyday building; half Opus's price"},
+	{"claude-opus-5-6", "Opus 5.6", "hardest code; twice Sonnet's price"},
 }
 
 // AgentModel is the model a run's agent uses.

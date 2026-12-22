@@ -138,12 +138,12 @@ func TestAgentArgs(t *testing.T) {
 	if got := strings.Join(agentArgs("/m.json", "", ""), " "); strings.Contains(got, "--model") {
 		t.Errorf("no model picked: %s", got)
 	}
-	if got := strings.Join(agentArgs("/m.json", "claude-sonnet-5-5", ""), " "); !strings.HasSuffix(got, "--model claude-sonnet-5-5") ||
+	if got := strings.Join(agentArgs("/m.json", "claude-sonnet-5-6", ""), " "); !strings.HasSuffix(got, "--model claude-sonnet-5-6") ||
 		!strings.HasPrefix(got, "-p /build-board --dangerously-skip-permissions --mcp-config /m.json") {
 		t.Errorf("args: %s", got)
 	}
 	// A renamed assistant: no attribution lines, and the agent is told its name.
-	got := agentArgs("/m.json", "claude-sonnet-5-5", "AI")
+	got := agentArgs("/m.json", "claude-sonnet-5-6", "AI")
 	joined := strings.Join(got, " ")
 	if !strings.Contains(joined, `--settings {"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}`) ||
 		!strings.Contains(joined, `--append-system-prompt This board calls you "AI".`) || got[len(got)-2] != "--model" {

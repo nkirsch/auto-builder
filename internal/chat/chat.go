@@ -204,13 +204,15 @@ var prices = map[string]price{
 	"claude-haiku-5-5":  {0.10, 0.50, 0.01},
 	"claude-sonnet-5-5": {2, 10, 0.10},
 	"claude-opus-5-5":   {4, 20, 0.20},
+	"claude-sonnet-5-6": {2, 10, 0.10},
+	"claude-opus-5-6":   {4, 20, 0.20},
 }
 
 // Cost is a response's price; an unknown model is priced as Opus.
 func Cost(model string, u anthropic.BetaUsage) float64 {
 	p, ok := prices[model]
 	if !ok {
-		p = prices["claude-opus-5-5"]
+		p = prices["claude-opus-5-6"]
 	}
 	return (float64(u.InputTokens)*p.in +
 		float64(u.CacheCreationInputTokens)*p.in*1.25 +

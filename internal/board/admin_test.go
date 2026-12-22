@@ -148,7 +148,7 @@ func TestAdminAgentModel(t *testing.T) {
 	as := func(r *http.Request) *http.Request {
 		return r.WithContext(auth.WithMember(r.Context(), db.Member{Login: "nkirsch", Role: "admin"}))
 	}
-	if m, _ := b.Store.AgentModel(ctx); m != "claude-sonnet-5-5" {
+	if m, _ := b.Store.AgentModel(ctx); m != "claude-sonnet-5-6" {
 		t.Fatalf("default model %q", m)
 	}
 	post := func(model string) string {
@@ -159,18 +159,18 @@ func TestAdminAgentModel(t *testing.T) {
 		loc, _ := url.Parse(w.Header().Get("Location"))
 		return loc.Query().Get("m")
 	}
-	if msg := post("claude-opus-5-5"); msg != "The agent uses Opus 5.5 from the next run" {
+	if msg := post("claude-opus-5-6"); msg != "The agent uses Opus 5.6 from the next run" {
 		t.Errorf("flash %q", msg)
 	}
 	if msg := post("gpt-5"); msg != "Pick one of the listed models" {
 		t.Errorf("bad model flash %q", msg)
 	}
-	if m, _ := b.Store.AgentModel(ctx); m != "claude-opus-5-5" {
+	if m, _ := b.Store.AgentModel(ctx); m != "claude-opus-5-6" {
 		t.Fatalf("model after a bad pick %q", m)
 	}
 	w := httptest.NewRecorder()
 	b.admin(w, as(httptest.NewRequest(http.MethodGet, "/admin", nil)))
-	if !strings.Contains(w.Body.String(), `<option value="claude-opus-5-5" selected>Opus 5.5`) {
+	if !strings.Contains(w.Body.String(), `<option value="claude-opus-5-6" selected>Opus 5.6`) {
 		t.Errorf("model not selected: %s", w.Body.String())
 	}
 }

@@ -233,13 +233,13 @@ func TestChatOffByDefault(t *testing.T) {
 		t.Fatal("item page lacks chat once on")
 	}
 	chatPost(b, momo, "/chat", url.Values{"body": {"hello"}}, b.chatGate(b.chatSend))
-	if stub.model != "claude-sonnet-5-5" {
+	if stub.model != "claude-sonnet-5-6" {
 		t.Fatalf("chat used %q, want the agent's model", stub.model)
 	}
-	s.SetAgentModel(ctx, "claude-opus-5-5")
-	chatPost(b, admin, "/admin/chat-model", url.Values{"model": {"claude-sonnet-5-5"}}, b.setChatModel)
+	s.SetAgentModel(ctx, "claude-opus-5-6")
+	chatPost(b, admin, "/admin/chat-model", url.Values{"model": {"claude-sonnet-5-6"}}, b.setChatModel)
 	chatPost(b, momo, "/chat", url.Values{"chat": {"1"}, "body": {"again"}}, b.chatGate(b.chatSend))
-	if stub.model != "claude-sonnet-5-5" {
+	if stub.model != "claude-sonnet-5-6" {
 		t.Fatalf("chat used %q, want its own Sonnet over the agent's Opus", stub.model)
 	}
 	if w := chatPost(b, admin, "/admin/chat-model", url.Values{"model": {"gpt"}}, b.setChatModel); !strings.Contains(w.Header().Get("Location"), "Pick") {

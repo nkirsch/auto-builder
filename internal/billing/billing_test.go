@@ -156,7 +156,7 @@ func TestParseWebhook(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	body := `{"type": "invoice.paid", "data": {"object": {"id": "in_1", "object": "invoice"}}}`
 	ev, err := ParseWebhook([]byte(body), sign(body, "whsec", now), "whsec", now)
-	if err != nil || ev != (Event{Type: "invoice.paid", Invoice: "in_1"}) {
+	if err != nil || ev.Type != "invoice.paid" || ev.Invoice != "in_1" || len(ev.Object) == 0 {
 		t.Fatal(ev, err)
 	}
 	if InvoiceStatus(ev.Type) != "paid" || InvoiceStatus("invoice.created") != "" {
@@ -170,6 +170,43 @@ func TestParseWebhook(t *testing.T) {
 	} {
 		if _, err := ParseWebhook([]byte(body), c.header, c.secret, now); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestParseInvoice(t *testing.T) {
+	old := `{"id": "in_1", "customer": "cus_1", "subscription": "sub_1", "lines": {"data": [{"period": {"end": 1800000000}}]}}`
+	inv, err := ParseInvoice([]byte(old))
+	if err != nil || inv.Subscription != "sub_1" || inv.Customer != "cus_1" || inv.PeriodEnd == nil || inv.PeriodEnd.Unix() != 1_800_000_000 {
+		t.Fatal(inv, err)
+	}
+	newer := `{"id": "in_2", "customer": "cus_1", "parent": {"subscription_details": {"subscription": "sub_2"}}}`
+	if inv, err = ParseInvoice([]byte(newer)); err != nil || inv.Subscription != "sub_2" || inv.PeriodEnd != nil {
+		t.Fatal(inv, err)
+	}
+	if PlanStatus("trialing") != "active" || PlanStatus("unpaid") != "past_due" || PlanStatus("canceled") != "canceled" {
+		t.Error("PlanStatus")
+	}
+}
+
+func TestCheckoutURL(t *testing.T) {
+	var form url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		form = r.PostForm
+		io.WriteString(w, `{"url": "https://checkout.stripe.com/c/1"}`)
+	}))
+	defer srv.Close()
+	s := &Stripe{API: srv.URL, Key: "sk"}
+	u, err := s.CheckoutURL(context.Background(), "k", Checkout{Subscription: true, Customer: "cus_1", Name: "plan", Cents: 500,
+		Success: "https://x/ok", Cancel: "https://x/no", Metadata: map[string]string{"account": "7"}})
+	if err != nil || u != "https://checkout.stripe.com/c/1" {
+		t.Fatal(u, err)
+	}
+	for k, v := range map[string]string{"mode": "subscription", "line_items[0][price_data][unit_amount]": "500",
+		"line_items[0][price_data][recurring][interval]": "month", "metadata[account]": "7", "subscription_data[metadata][account]": "7"} {
+		if form.Get(k) != v {
+			t.Errorf("%s = %q, want %q", k, form.Get(k), v)
 		}
 	}
 }

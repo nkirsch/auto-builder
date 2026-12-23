@@ -19,7 +19,19 @@ type Account struct {
 	StripeCustomer     string
 	MarkupPct, BaseFee *float64 // nil takes the hub's
 	Apps               []string // slugs billed to it
+	// The paid plan (TENANCY.md "Plan"): PlanStatus is "" off the plan.
+	PlanStatus, StripeSubscription string
+	PlanRenewsAt                   *time.Time
+	IncludedMicros                 int64 // this period's included credit left
+	BalanceMicros                  int64 // prepaid top-ups left
 }
+
+// OnPlan reports whether the account pays through the plan, so its runs
+// spend its credit.
+func (a Account) OnPlan() bool { return a.PlanStatus != "" }
+
+// CreditMicros is what its runs may still spend.
+func (a Account) CreditMicros() int64 { return a.IncludedMicros + a.BalanceMicros }
 
 // Label names the account for admin pages.
 func (a Account) Label() string {
@@ -34,11 +46,14 @@ func (a Account) Label() string {
 
 const accountCols = `a.id, a.kind, coalesce(a.identity, ''), a.name, a.email, a.stripe_customer,
 	a.markup_pct::float8, a.base_fee_usd::float8,
-	coalesce((SELECT array_agg(slug ORDER BY slug) FROM tenants t WHERE t.billing_account = a.id AND t.status <> 'deleted'), '{}')`
+	coalesce((SELECT array_agg(slug ORDER BY slug) FROM tenants t WHERE t.billing_account = a.id AND t.status <> 'deleted'), '{}'),
+	a.plan_status, a.stripe_subscription, a.plan_renews_at, a.included_micros,
+	coalesce((SELECT sum(balance_micros) FROM credits c WHERE c.account = a.id), 0)::bigint`
 
 func scanAccount(row pgx.Row) (Account, error) {
 	var a Account
-	err := row.Scan(&a.ID, &a.Kind, &a.Identity, &a.Name, &a.Email, &a.StripeCustomer, &a.MarkupPct, &a.BaseFee, &a.Apps)
+	err := row.Scan(&a.ID, &a.Kind, &a.Identity, &a.Name, &a.Email, &a.StripeCustomer, &a.MarkupPct, &a.BaseFee, &a.Apps,
+		&a.PlanStatus, &a.StripeSubscription, &a.PlanRenewsAt, &a.IncludedMicros, &a.BalanceMicros)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, db.ErrNotFound
 	}

@@ -234,7 +234,7 @@ func newHub(ctx context.Context, cfg config, reg *tenant.Registry, storage store
 
 func (h *hub) parse() error {
 	h.tmpl = map[string]*template.Template{}
-	for _, p := range []string{"login", "index", "new", "admin", "urgent", "traffic", "signins", "hubs", "visitors", "oauth", "billing"} {
+	for _, p := range []string{"login", "index", "new", "admin", "urgent", "traffic", "signins", "hubs", "visitors", "oauth", "billing", "plan", "directory"} {
 		t, err := template.New("").Funcs(template.FuncMap{
 			"short": func(s string) string { return s[:min(7, len(s))] },
 			"ago":   func(t time.Time) string { return t.Format("Jan 2, 2006") },
@@ -242,6 +242,7 @@ func (h *hub) parse() error {
 			"who":   board.Who,
 			"cents": func(c int64) string { return fmt.Sprintf("$%.2f", float64(c)/100) },
 			"month": func(t time.Time) string { return t.Format("January 2006") },
+			"usd":   microUSD,
 			"opt": func(p *float64) string {
 				if p == nil {
 					return ""
@@ -287,6 +288,7 @@ func (h *hub) routes() http.Handler {
 	mux.HandleFunc("POST /admin/tenants/{slug}/spend-limit", h.platformAdmin(h.setTenantLimit))
 	mux.HandleFunc("GET /admin/urgent", h.platformAdmin(h.urgent))
 	h.billingRoutes(mux)
+	h.planRoutes(mux)
 	mux.HandleFunc("GET /sso/authorize", h.signedIn(h.ssoAuthorize)) // app sign-in; the issuer is auth.<APP_DOMAIN>
 	mux.HandleFunc("GET /admin/hubs", h.platformAdmin(h.hubs))
 	mux.HandleFunc("POST /admin/hubs/release", h.platformAdmin(h.releaseAll))
@@ -408,6 +410,9 @@ func (h *hub) tick(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.syncBilling(r.Context(), time.Now()); err != nil {
 		errs = append(errs, fmt.Errorf("billing: %w", err))
+	}
+	if err := h.chargeCredits(r.Context(), time.Now()); err != nil {
+		errs = append(errs, fmt.Errorf("credits: %w", err))
 	}
 	h.alertServerErrors(r.Context(), tenants, time.Now())
 	if err := errors.Join(errs...); err != nil {
@@ -682,6 +687,8 @@ func (h *hub) tenantFor(ctx context.Context, slug string) (*tenantRT, error) {
 				return "the app is waiting for approval", nil
 			} else if !t.Live() {
 				return "the app is " + t.Status + ", not ready", nil
+			} else if msg, err := h.creditHold(ctx, t); msg != "" || err != nil {
+				return msg, err
 			}
 			return h.hold(ctx, slug)
 		}, Limited: func(ctx context.Context, spent, limit float64) {
@@ -823,6 +830,7 @@ func (h *hub) shipper(t tenant.Tenant, st *db.Store, gh *github.Client,
 type hubPage struct {
 	Title, Site, Me, Flash, GitSHA string
 	CanCreate                      bool   // a creator without an app yet: New app shows
+	Billing                        bool   // the viewer has a billing account and the hub sells the plan
 	Feedback                       string // FEEDBACK_URL: where to ask for changes to the platform
 	Version, Repo                  string // footer: release name and the code's repo
 	MeLogin                        string // the viewer's platform admin login, if any
@@ -846,7 +854,12 @@ func (h *hub) render(w http.ResponseWriter, r *http.Request, name, title string,
 			slog.Warn("names", "err", err)
 		}
 	}
-	p := hubPage{Title: title, Site: h.host, Me: me, Admin: me != "" && admin.Login != "", MeLogin: admin.Login, CanCreate: canCreate, Names: names,
+	billingLink := false
+	if me != "" && h.sellsPlan() {
+		_, err := h.reg.AccountFor(r.Context(), me)
+		billingLink = err == nil
+	}
+	p := hubPage{Billing: billingLink, Title: title, Site: h.host, Me: me, Admin: me != "" && admin.Login != "", MeLogin: admin.Login, CanCreate: canCreate, Names: names,
 		Flash: r.URL.Query().Get("flash"), GitSHA: h.cfg.GitSHA, Feedback: h.cfg.FeedbackURL, Version: h.cfg.Version, Repo: h.cfg.Repo, Data: data}
 	if m, ok := data.(map[string]any); ok {
 		p.Plain, _ = m["Plain"].(bool)
@@ -933,24 +946,42 @@ func (h *hub) creator(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
-// canCreate reports whether me may create their one app: they're on the
-// creators list or a member of a CREATORS_FROM board, and they have no app
-// yet (none created, and not the admin of one here or of another SITES
-// board: an existing app is their app).
+// canCreate reports whether me may create their one app.
 func (h *hub) canCreate(ctx context.Context, me string) (bool, error) {
+	ok, _, err := h.createRights(ctx, me)
+	return ok, err
+}
+
+// createRights reports whether me may create their one app, and whether
+// it's free: they have no app yet (none created, and not the admin of one
+// here or of another SITES board: an existing app is their app), and
+// they're on the creators list or a member of a CREATORS_FROM board (free),
+// or the hub sells the plan (they pay before it's provisioned).
+func (h *hub) createRights(ctx context.Context, me string) (ok, free bool, err error) {
 	if me == "" {
-		return false, nil
+		return false, false, nil
 	}
+	hasApp, free, err := h.creatorListed(ctx, me)
+	if err != nil || hasApp || free {
+		return free, free, err
+	}
+	_, paid := h.planOn(ctx)
+	return paid, false, nil
+}
+
+// creatorListed reports whether me already has an app, and if not whether
+// they may create a free one: see createRights.
+func (h *hub) creatorListed(ctx context.Context, me string) (hasApp, allowed bool, err error) {
 	if made, err := h.reg.CreatedApp(ctx, me); err != nil || made {
-		return false, err
+		return made, false, err
 	}
-	allowed, err := h.reg.Creator(ctx, me)
+	allowed, err = h.reg.Creator(ctx, me)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	tenants, err := h.reg.Tenants(ctx)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	for _, t := range tenants {
 		if t.Status == "deleted" {
@@ -958,14 +989,14 @@ func (h *hub) canCreate(ctx context.Context, me string) (bool, error) {
 		}
 		st, err := h.reg.Store(ctx, t.Slug)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if roleOf(ctx, st, me) == "admin" {
-			return false, nil
+			return true, false, nil
 		}
 	}
 	if h.cfg.StatsToken == "" {
-		return allowed, nil
+		return false, allowed, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -986,10 +1017,10 @@ func (h *hub) canCreate(ctx context.Context, me string) (bool, error) {
 		case slices.Contains(h.cfg.CreatorsFrom, s.Name):
 			allowed = true
 		case roles[i] == "admin":
-			return false, nil // their own site is their app
+			return true, false, nil // their own site is their app
 		}
 	}
-	return allowed, nil
+	return false, allowed, nil
 }
 
 // myApps are the slugs of identity's own apps here: the ones they created
@@ -1112,15 +1143,23 @@ func (h *hub) index(w http.ResponseWriter, r *http.Request) {
 		}
 		apps = append(apps, a)
 	}
-	h.render(w, r, "index", "Apps", map[string]any{"Apps": apps, "TotalSpend": h.publicSpend(ctx)})
+	plan, planOn := h.planOn(ctx)
+	h.render(w, r, "index", "Apps", map[string]any{"Apps": apps, "TotalSpend": h.publicSpend(ctx), "Plan": plan, "PlanOn": planOn})
 }
 
 func (h *hub) newApp(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	_, err := h.reg.PlatformAdmin(r.Context(), h.auth.SignedIn(r))
+	me := h.auth.SignedIn(r)
+	_, err := h.reg.PlatformAdmin(r.Context(), me)
+	paid := false
+	if err != nil {
+		ok, free, _ := h.createRights(r.Context(), me)
+		paid = ok && !free
+	}
+	plan, _ := h.planOn(r.Context())
 	h.render(w, r, "new", "New app", map[string]any{
-		"Platform": err == nil,
-		"Slug":     q.Get("slug"), "Name": q.Get("name"), "Repo": q.Get("repo"), "Owner": q.Get("owner"), "Existing": q.Get("existing") == "on" || h.cfg.ProvisionJob == "",
+		"Platform": err == nil, "Paid": paid, "Plan": plan,
+		"Slug": q.Get("slug"), "Name": q.Get("name"), "Repo": q.Get("repo"), "Owner": q.Get("owner"), "Existing": q.Get("existing") == "on" || h.cfg.ProvisionJob == "",
 		"Provisions": h.cfg.ProvisionJob != "",
 		"Org":        h.cfg.TenantOrg, "Host": h.host})
 }
@@ -1132,7 +1171,14 @@ func (h *hub) create(w http.ResponseWriter, r *http.Request) {
 		Slug: r.FormValue("slug"), Name: r.FormValue("name"), Repo: r.FormValue("repo"),
 		Owner: r.FormValue("owner"), Existing: r.FormValue("existing") == "on",
 	}
-	done, err := h.createTenant(r.Context(), h.auth.SignedIn(r), n)
+	me := h.auth.SignedIn(r)
+	// Someone who isn't a creator pays before their app is provisioned.
+	paid := false
+	if _, err := h.reg.PlatformAdmin(r.Context(), me); err != nil {
+		ok, free, _ := h.createRights(r.Context(), me)
+		paid = ok && !free
+	}
+	done, err := h.createTenant(r.Context(), me, n)
 	if err != nil {
 		v := url.Values{"slug": {n.Slug}, "name": {n.Name}, "repo": {n.Repo}, "flash": {err.Error()}}
 		if n.Owner != "" {
@@ -1143,6 +1189,9 @@ func (h *hub) create(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, "/new?"+v.Encode(), http.StatusSeeOther)
 		return
+	}
+	if paid {
+		done = "/billing?flash=" + url.QueryEscape("Your app's name is saved. Subscribe to set it up.")
 	}
 	http.Redirect(w, r, done, http.StatusSeeOther)
 }

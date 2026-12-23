@@ -1335,3 +1335,33 @@ func (s *Store) ItemsForPRs(ctx context.Context, prs []int) (map[int]PRItem, err
 	}
 	return out, rows.Err()
 }
+
+// Cost is one priced agent call, for charging plan credit: a run once it
+// has a cost, or a chat message.
+type Cost struct {
+	Ref string // "run:<id>" or "chat:<id>", unique within the board
+	USD float64
+	At  time.Time
+}
+
+// CostsSince lists runs and chat messages with a cost created at or after since.
+func (s *Store) CostsSince(ctx context.Context, since time.Time) ([]Cost, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT 'run:' || id, cost_usd::float8, created_at FROM runs WHERE cost_usd > 0 AND created_at >= $1
+		UNION ALL
+		SELECT 'chat:' || id, cost_usd::float8, created_at FROM chat_messages WHERE cost_usd > 0 AND created_at >= $1
+		ORDER BY 3`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Cost
+	for rows.Next() {
+		var c Cost
+		if err := rows.Scan(&c.Ref, &c.USD, &c.At); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

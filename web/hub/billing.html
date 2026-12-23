@@ -15,6 +15,19 @@
   <button class="secondary">Recompute now</button>
 </form>
 
+<h2>Plan</h2>
+{{if .Data.Sells}}
+<p class="hint">Self-serve: with a price above 0, anyone signed in may make one app and subscribe through Stripe Checkout; creators' apps stay free. Each paid month resets the account's included credit; top-ups ($10, $25, $50) are charged at cost. Plan accounts' runs wait when their credit runs out. Apps on other accounts are invoiced as below.</p>
+<form method="post" action="/admin/billing/plan" class="row">
+  <label for="price">Price a month ($)</label>
+  <input id="price" name="price" type="number" min="0" step="0.01" value="{{printf "%.2f" .Data.Plan.PriceUSD}}" required>
+  <label for="included">Included credit ($)</label>
+  <input id="included" name="included" type="number" min="0" step="0.01" value="{{printf "%.2f" .Data.Plan.IncludedUSD}}" required>
+  <label><input type="checkbox" name="auto"{{if .Data.Plan.AutoApprove}} checked{{end}}> Provision paid apps without approval</label>
+  <button>Save</button>
+</form>
+{{else}}<p class="hint">The plan needs <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code>; the webhook must send <code>checkout.session.completed</code>, <code>invoice.paid</code>, <code>invoice.payment_failed</code>, <code>customer.subscription.updated</code> and <code>customer.subscription.deleted</code>.</p>{{end}}
+
 <h2>Apps</h2>
 <div class="table-wrap"><table class="sites">
   <thead><tr><th>App</th><th>Billed to</th></tr></thead>
@@ -42,7 +55,8 @@
   {{range .}}
   <tr>
     <td><b>{{.Label}}</b> <span class="badge">{{.Kind}}</span>{{with .Identity}} <span class="muted">{{.}}</span>{{end}}<br>
-      <span class="muted">{{if .Email}}{{.Email}}{{else}}no email{{end}}{{with .StripeCustomer}} · {{.}}{{end}}</span></td>
+      <span class="muted">{{if .Email}}{{.Email}}{{else}}no email{{end}}{{with .StripeCustomer}} · {{.}}{{end}}</span>
+      {{if .OnPlan}}<br><span class="badge">plan {{.PlanStatus}}</span> <span class="muted">credit {{usd .CreditMicros}} ({{usd .IncludedMicros}} included, {{usd .BalanceMicros}} prepaid)</span>{{end}}</td>
     <td>{{range $i, $s := .Apps}}{{if $i}}, {{end}}{{$s}}{{else}}<span class="muted">none</span>{{end}}</td>
     <td class="num">{{cents .Unbilled}}</td>
     <td><details><summary>Manage</summary>
@@ -55,6 +69,10 @@
       </form>
       {{if $.Data.Stripe}}<form method="post" action="/admin/billing/accounts/{{.ID}}/send">
         <button class="small"{{if lt .Unbilled $.Data.Min}} disabled title="Under $0.50 carries into the next invoice"{{end}}>Send invoice</button></form>{{end}}
+      {{if and $.Data.Sells .OnPlan}}<form method="post" action="/admin/billing/accounts/{{.ID}}/adjust" class="row">
+        <input name="usd" type="number" step="0.01" placeholder="± $" aria-label="Credit to add, negative to remove" required>
+        <input name="note" placeholder="Note" aria-label="Note">
+        <button class="secondary small">Adjust credit</button></form>{{end}}
       <form method="post" action="/admin/billing/accounts/{{.ID}}/delete"><button class="secondary small">Delete</button></form>
     </details></td>
   </tr>

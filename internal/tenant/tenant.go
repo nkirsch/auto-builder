@@ -29,7 +29,7 @@ var (
 	repoRE = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 	// reserved are hub paths a slug would shadow, and hub, the hub's own
 	// host. www is free: the hub is the apex, so www.<domain> can be an app.
-	reserved = []string{"api", "auth", "oauth", "admin", "mcp", "static", "health", "x", "new", "hub", "iterate", "visitors",
+	reserved = []string{"api", "auth", "oauth", "admin", "mcp", "static", "health", "x", "new", "hub", "iterate", "visitors", "apps", "mine",
 		// names an app could pass off as the platform's own: infrastructure,
 		// environments, branches, mail and DNS hosts, and account pages
 		"prod", "production", "staging", "stage", "dev", "test", "master", "main",
@@ -68,6 +68,9 @@ type Tenant struct {
 	Steps []Step
 	// BillingAccount pays for it; 0 for not billed.
 	BillingAccount int
+	// Listed puts it in the public app directory, with Blurb under its name.
+	Listed bool
+	Blurb  string
 }
 
 // Step is one provisioning step's state: pending, running, done or failed.
@@ -201,11 +204,11 @@ func (r *Registry) Create(ctx context.Context, t Tenant) error {
 	return err
 }
 
-const tenantCols = `slug, name, repo, status, created_by, created_at, provisioned_at, error, existing, steps, coalesce(billing_account, 0)`
+const tenantCols = `slug, name, repo, status, created_by, created_at, provisioned_at, error, existing, steps, coalesce(billing_account, 0), listed, blurb`
 
 func scanTenant(row pgx.Row) (Tenant, error) {
 	var t Tenant
-	err := row.Scan(&t.Slug, &t.Name, &t.Repo, &t.Status, &t.CreatedBy, &t.CreatedAt, &t.ProvisionedAt, &t.Error, &t.Existing, &t.Steps, &t.BillingAccount)
+	err := row.Scan(&t.Slug, &t.Name, &t.Repo, &t.Status, &t.CreatedBy, &t.CreatedAt, &t.ProvisionedAt, &t.Error, &t.Existing, &t.Steps, &t.BillingAccount, &t.Listed, &t.Blurb)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, db.ErrNotFound
 	}

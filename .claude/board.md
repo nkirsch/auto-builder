@@ -25,7 +25,7 @@ CI; the server marks items shipped once its own `GIT_SHA` contains the merge.
 - `internal/board/assistant.go` — `ASSISTANT_NAME` (`app.defaults.env`, default `Claude`): what pages, flash messages, pushes and the chat call the assistant. Templates name it with `{{assistant}}` and `{{agent}}` ("Claude Code", or the name), never literally; with another name the chat's system prompt and the runner's agent (`--append-system-prompt`, no attribution lines on commits and PRs) keep the model and its maker to themselves, and the admin page's model values drop the vendor prefix
 - `internal/mcp` — agent tools (`list_items`, `get_item`, `reply`, `set_pr`, `set_tags`, `close_item`, `file_item`, `deploy_status`)
 - `hubauth` — public client for apps signing in through their hub (`TENANCY.md` "App sign-in"); the hub's side is `cmd/builder/sso.go` at `auth.<APP_DOMAIN>`
-- `internal/billing` — multi-tenant billing (`TENANCY.md` "Billing"): pricing, the Cloud Billing export in BigQuery, Stripe invoices and webhook; the hub's side is `cmd/builder/billing.go`, `/admin/billing`
+- `internal/billing` — multi-tenant billing (`TENANCY.md` "Billing"): pricing, the Cloud Billing export in BigQuery, Stripe invoices, Checkout and webhook; the hub's side is `cmd/builder/billing.go`, `/admin/billing`, and the self-serve plan's `cmd/builder/plan.go` (`/billing`, `/apps`)
 - `internal/github` — App JWT/installation tokens, PR, compare; `internal/store` — GCS (JSON API) or local dir; `internal/notify` — admin push via signal.nick.org (`SIGNAL_URL`)
 - `web/` — embedded templates + CSS (no JS build); branding only in `templates/brand.html` + `static/brand.css`
 - `.claude/commands/build-board.md` — the agent's instructions; `.claude/site.md` — the per-site part

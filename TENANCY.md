@@ -196,7 +196,57 @@ platform admin presses Send on `/admin/billing`.
 - `/admin/billing` (platform admins; linked from `/admin`, and from each board's admin page for platform admins along with `/admin`): default terms,
   each app's account, accounts (name, email, overrides, amount to invoice,
   Send, Delete), and six months of statements by part and status.
-- Not yet: payer-facing pages, holding runs on unpaid invoices, card on file.
+- Not yet for invoiced accounts: payer-facing pages, holding runs on unpaid
+  invoices, card on file. Plan accounts have all three (below).
+
+## Plan
+
+A self-serve monthly plan alongside invoicing (`cmd/builder/plan.go`,
+`internal/tenant/plan.go`, `internal/billing/checkout.go`). It needs
+`BILLING=on`, `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, and is off
+while `control.settings.plan_usd` is 0. Platform admins set the price, the
+included credit (`included_usd`, default $3) and `auto_approve` under Plan
+on `/admin/billing`.
+
+- Signup: with the plan on, anyone signed in without an app may use New app
+  (`createRights`: creators' apps stay free). The app starts `pending`, billed
+  to their personal account, and Create sends them to `/billing` to
+  subscribe. Stripe Checkout (`mode=subscription`, inline `price_data`, so the
+  Stripe account needs no products) takes the card. Once paid, the app
+  provisions at once with `auto_approve`, else platform admins get a "Paid
+  app to approve" push and approve it on `/admin` as before.
+- Credit, in micro-dollars: each paid plan invoice (`invoice.paid` with a
+  subscription) resets the account's `included_micros` to the included
+  credit (unused credit lapses) and marks it `active`. Top-ups ($10, $25,
+  $50, Checkout `mode=payment`, `metadata.kind=topup`) add their full amount
+  to the prepaid balance, the sum of `control.credits.balance_micros`. No
+  markup, and Stripe's fee comes out of the plan price.
+- Charging: the tick charges each plan account's apps' runs and chat messages
+  (`db.CostsSince`: costs since the account's first grant, looking back 3
+  days) to credit once each (`credits.ref` `usage:<slug>:run:<id>`): included
+  credit first, then the balance, which a run's overshoot can take below
+  zero. Runner and cloud cost stay with the platform, paid for by the price.
+  Plan accounts get no statements to invoice: their apps show raw cost there.
+- Hold (`creditHold`, in each tenant's gate): a plan app doesn't run when its
+  credit is 0 or less, its plan is canceled, or a payment is over a week
+  late; the reason names `/billing`. A top-up, a paid invoice or an
+  adjustment nudges the app's gate. Apps not on the plan are never held.
+- Webhook events (one endpoint with invoicing's): `checkout.session.completed`
+  (subscription recorded; top-up credited), `invoice.paid` (grant),
+  `invoice.payment_failed` (`past_due`), `customer.subscription.updated` and
+  `.deleted` (status; only the account's current subscription counts). Every
+  credit row has a unique `ref`, so Stripe's retries apply once; a handler
+  error answers 500 so Stripe retries.
+- `/billing` (payer): plan status, Subscribe, credit left, top-up buttons,
+  Stripe's customer portal (card, invoices, cancel; configure the portal once
+  in the Stripe dashboard), directory listing per app, and the last 50 credit
+  movements. Linked from the menu for anyone with a billing account.
+  `/admin/billing` shows each plan account's status and credit, with Adjust
+  credit (±$, a note) for refunds and goodwill.
+- Directory: public `/apps` (no sign-in) lists apps that are `listed`, `ready`
+  and not on a canceled plan, with a one-line `blurb` (200 characters).
+  Owners list their own from `/billing` while on the plan; platform admins
+  see Delist on each. `apps` and `mine` are reserved slugs.
 
 ## App sign-in
 
@@ -241,6 +291,10 @@ control.settings      (spend_limit_usd, max_runs)
 control.tenant_secrets (tenant, name, PK(tenant,name))
 control.billing_accounts (id PK, kind personal|managed, identity UNIQUE, name, email, stripe_customer, markup_pct, base_fee_usd, created_at)
 control.tenants.billing_account (→ billing_accounts, NULL = not billed)
+control.billing_accounts (… plan_status, stripe_subscription, plan_renews_at, included_micros)
+control.credits       (id, account, kind grant|topup|usage|adjust, ref UNIQUE, balance_micros, included_micros, tenant, note, at)
+control.tenants       (… listed, blurb)
+control.settings      (… plan_usd, included_usd, auto_approve)
 control.statements    (tenant, month, account, ai/runner/cloud_usd, run_seconds, markup_pct, base_fee_usd, ai/runner/cloud/fee/total_cents, status, stripe_invoice, computed_at, PK(tenant,month))
 control.settings      (… markup_pct, base_fee_usd, billing_computed_at)
 control.sso_codes     (hash PK, client → tenants, identity, redirect_uri, challenge, nonce, expires_at)

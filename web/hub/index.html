@@ -43,6 +43,8 @@
   {{end}}
 </ul>
 {{else}}
-<p class="muted">You're not a member of any app yet. Ask an app's admin to add {{.Me}}.</p>
+{{if and .CanCreate .Data.PlanOn}}
+<p>Describe an app and an AI agent builds it, then keeps changing it as you ask. <a href="/new">Make your own app</a>: ${{printf "%.2f" .Data.Plan.PriceUSD}} a month gets you &lt;name&gt;.{{.Site}}, a place in the <a href="/apps">directory</a>, and ${{printf "%.2f" .Data.Plan.IncludedUSD}} of agent credit each month. Extra credit costs what the AI costs, with no markup.</p>
+{{else}}<p class="muted">You're not a member of any app yet. Ask an app's admin to add {{.Me}}.</p>{{end}}
 {{end}}{{end}}
 {{end}}

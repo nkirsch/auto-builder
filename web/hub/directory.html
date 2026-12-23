@@ -1,0 +1,17 @@
+{{define "content"}}
+<h1>Apps built here</h1>
+<p class="muted">Each of these apps is built by an AI agent from what its owners ask for on its board.{{if .Data.PlanOn}} <a href="/new">Make your own</a>: ${{printf "%.2f" .Data.Plan.PriceUSD}} a month, including ${{printf "%.2f" .Data.Plan.IncludedUSD}} of agent credit.{{end}}</p>
+{{with .Data.Apps}}
+<ul class="items">
+  {{range .}}
+  <li class="row">
+    <a href="{{.AppURL}}"><b>{{or .Name .Slug}}</b></a>
+    {{with .Blurb}}<span>{{.}}</span>{{end}}
+    <span class="spacer"></span>
+    <a class="muted" href="{{.AppURL}}">{{.AppHost}}</a>
+    {{if $.Admin}}<form method="post" action="/admin/apps/{{.Slug}}/delist"><button class="secondary small">Delist</button></form>{{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}<p class="muted">No apps are listed yet.</p>{{end}}
+{{end}}

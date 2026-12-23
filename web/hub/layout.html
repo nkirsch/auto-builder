@@ -17,6 +17,8 @@
     <a href="/" class="brand">{{.Site}}</a>
     {{if .Me}}<a href="/">Apps</a>
     {{if or .Admin .CanCreate}}<a href="/new">New app</a>{{end}}
+    <a href="/apps">Directory</a>
+    {{if .Billing}}<a href="/billing">Billing</a>{{end}}
     {{if .Admin}}
     <a href="/admin/hubs">Hubs</a>
     <a href="/admin/urgent">Urgent</a>

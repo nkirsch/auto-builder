@@ -1,0 +1,51 @@
+{{define "content"}}
+<h1>Billing</h1>
+{{$p := .Data.Plan}}
+{{with .Data.Account}}{{$a := .}}
+<h2>Plan</h2>
+{{if eq .PlanStatus "active"}}<p>You're on the plan{{with .PlanRenewsAt}}; it renews {{ago .}}{{end}}.</p>
+{{else if eq .PlanStatus "past_due"}}<p class="bad">Your last plan payment didn't go through. Update your card below: after a week, runs stop until it's paid.</p>
+{{else if eq .PlanStatus "canceled"}}<p>Your plan is canceled, so your app's AI agent doesn't run.</p>
+{{else}}<p>Your app is waiting for its plan.</p>{{end}}
+{{if or (eq .PlanStatus "") (eq .PlanStatus "canceled")}}{{if $p.On}}
+<p class="hint">${{printf "%.2f" $p.PriceUSD}} a month: your app at &lt;slug&gt;.{{$.Site}}, a place in the <a href="/apps">app directory</a>, and ${{printf "%.2f" $p.IncludedUSD}} of AI agent credit each month (a typical ask costs $0.10–$0.50). Unused included credit doesn't roll over. Extra credit costs what the AI costs, with no markup, and doesn't expire.</p>
+<form method="post" action="/billing/subscribe"><button>Subscribe: ${{printf "%.2f" $p.PriceUSD}}/month</button></form>
+{{end}}{{end}}
+
+{{if .OnPlan}}
+<h2>Agent credit</h2>
+<p><b>{{usd .CreditMicros}}</b> left: {{usd .IncludedMicros}} included this month, {{usd .BalanceMicros}} prepaid.</p>
+{{if ne .PlanStatus "canceled"}}<form method="post" action="/billing/topup" class="row">
+  <span>Add credit:</span>
+  {{range $.Data.TopUps}}<button name="usd" value="{{.}}" class="secondary">${{.}}</button>{{end}}
+</form>
+<p class="hint">Runs use the month's included credit first, then prepaid credit. When both run out, approved work waits until you add more.</p>{{end}}
+{{end}}
+
+{{if .StripeCustomer}}<form method="post" action="/billing/portal"><button class="secondary">Card, invoices and cancel</button></form>{{end}}
+
+{{with $.Data.Apps}}
+<h2>Directory</h2>
+<p class="hint">List your app in the <a href="/apps">app directory</a> once it's live.</p>
+{{range .}}
+<form method="post" action="/billing/apps/{{.Slug}}/listing" class="stack">
+  <label><input type="checkbox" name="listed"{{if .Listed}} checked{{end}}> List <b>{{or .Name .Slug}}</b> <span class="muted">{{.AppURL}}</span></label>
+  <input name="blurb" value="{{.Blurb}}" maxlength="200" placeholder="One line about it" aria-label="{{.Slug}} blurb">
+  <button class="secondary small">Save</button>
+</form>
+{{end}}{{end}}
+
+{{with $.Data.Credits}}
+<h2>History</h2>
+<div class="table-wrap"><table class="sites">
+  <thead><tr><th>When</th><th>What</th><th class="num">Included</th><th class="num">Prepaid</th></tr></thead>
+  <tbody>{{range .}}
+  <tr><td>{{when .At}}</td><td>{{.Kind}}{{with .Tenant}} · {{.}}{{end}}{{with .Note}} <span class="muted">{{.}}</span>{{end}}</td>
+    <td class="num">{{if .IncludedMicros}}{{usd .IncludedMicros}}{{end}}</td><td class="num">{{if .BalanceMicros}}{{usd .BalanceMicros}}{{end}}</td></tr>
+  {{end}}</tbody>
+</table></div>
+{{end}}
+{{else}}
+<p class="muted">Nothing to bill yet. {{if $p.On}}<a href="/new">Make an app</a> to subscribe.{{end}}</p>
+{{end}}
+{{end}}

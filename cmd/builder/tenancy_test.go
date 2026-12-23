@@ -37,7 +37,7 @@ func testHub(t *testing.T) *hub {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS control, t_alpha, t_beta, t_jerrys, t_anns, t_carols, t_daves, t_erins, t_visitors CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `DROP SCHEMA IF EXISTS control, t_alpha, t_beta, t_jerrys, t_anns, t_carols, t_daves, t_erins, t_visitors, t_zed CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	reg, err := tenant.Open(ctx, u)

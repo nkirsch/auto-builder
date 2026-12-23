@@ -128,10 +128,13 @@ func (s *Stripe) Send(ctx context.Context, invoice string) (Invoice, error) {
 // webhookTolerance bounds a webhook's age, against replays.
 const webhookTolerance = 5 * time.Minute
 
-// Event is a verified webhook event about an invoice.
+// Event is a verified webhook event: Invoice is set for an invoice event,
+// and Object is the event's object for the plan's handlers to read.
 type Event struct {
+	ID      string
 	Type    string
 	Invoice string
+	Object  json.RawMessage
 }
 
 // ParseWebhook verifies a webhook body against its Stripe-Signature header
@@ -169,20 +172,25 @@ func ParseWebhook(body []byte, header, secret string, now time.Time) (Event, err
 		return Event{}, errors.New("bad signature")
 	}
 	var e struct {
+		ID   string `json:"id"`
 		Type string `json:"type"`
 		Data struct {
-			Object struct {
-				ID     string `json:"id"`
-				Object string `json:"object"`
-			} `json:"object"`
+			Object json.RawMessage `json:"object"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &e); err != nil {
 		return Event{}, err
 	}
-	ev := Event{Type: e.Type}
-	if e.Data.Object.Object == "invoice" {
-		ev.Invoice = e.Data.Object.ID
+	var obj struct {
+		ID     string `json:"id"`
+		Object string `json:"object"`
+	}
+	if err := json.Unmarshal(e.Data.Object, &obj); err != nil {
+		return Event{}, err
+	}
+	ev := Event{ID: e.ID, Type: e.Type, Object: e.Data.Object}
+	if obj.Object == "invoice" {
+		ev.Invoice = obj.ID
 	}
 	return ev, nil
 }

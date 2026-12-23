@@ -144,6 +144,11 @@ func (h *hub) computeMonth(ctx context.Context, month time.Time) error {
 		c := costs[t.Slug]
 		c.Runner = runner[t.Slug]
 		a, billed := byID[t.BillingAccount]
+		account := t.BillingAccount
+		if billed && a.OnPlan() {
+			// The plan pays through Stripe's subscription and credit: no statement to invoice.
+			billed, account = false, 0
+		}
 		if !billed && c == (billing.Costs{}) {
 			continue
 		}
@@ -159,7 +164,7 @@ func (h *hub) computeMonth(ctx context.Context, month time.Time) error {
 			}
 		}
 		p := billing.Price(c, terms)
-		if err := h.reg.SaveDraft(ctx, tenant.Statement{Tenant: t.Slug, Month: month, Account: t.BillingAccount,
+		if err := h.reg.SaveDraft(ctx, tenant.Statement{Tenant: t.Slug, Month: month, Account: account,
 			AIUSD: c.AI, RunnerUSD: c.Runner, CloudUSD: c.Cloud, RunSeconds: c.RunSeconds,
 			MarkupPct: terms.MarkupPct, BaseFee: terms.BaseFee,
 			AICents: p.AI, RunnerCents: p.Runner, CloudCents: p.Cloud, FeeCents: p.Fee, TotalCents: p.Total}); err != nil {
@@ -227,7 +232,12 @@ func (h *hub) billingPage(w http.ResponseWriter, r *http.Request) {
 		m.Statements = append(m.Statements, s)
 		m.Total += s.TotalCents
 	}
-	h.render(w, r, "billing", "Billing", map[string]any{"Settings": set, "Accounts": rows, "Tenants": tenants,
+	plan, err := h.reg.PlanSettings(ctx)
+	if err != nil {
+		h.fail(w, "plan settings", err)
+		return
+	}
+	h.render(w, r, "billing", "Billing", map[string]any{"Plan": plan, "Sells": h.sellsPlan(), "Settings": set, "Accounts": rows, "Tenants": tenants,
 		"Months": months, "Stripe": h.billing.stripe != nil, "Label": h.billing.label, "Min": billing.MinInvoiceCents})
 }
 
@@ -465,6 +475,10 @@ func (h *hub) stripeWebhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		slog.Info("stripe invoice", "invoice", ev.Invoice, "status", status, "statements", n)
+	}
+	if err := h.planEvent(r.Context(), ev); err != nil {
+		h.fail(w, "plan event "+ev.Type+" "+ev.ID, err) // Stripe retries
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
